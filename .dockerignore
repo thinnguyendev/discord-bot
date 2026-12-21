@@ -2,6 +2,7 @@
 .env
 .env.*
 runtime
+target
 release
 coverage
 discord-control

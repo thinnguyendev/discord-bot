@@ -14,6 +14,13 @@ export default defineConfig({
       },
     },
   },
-  build: { outDir: '../web', emptyOutDir: true, assetsDir: 'bundle', sourcemap: false },
+  // The Go CSP allows same-origin fonts, not data: URLs.
+  build: {
+    outDir: '../web',
+    emptyOutDir: true,
+    assetsDir: 'bundle',
+    assetsInlineLimit: 0,
+    sourcemap: false,
+  },
   server: { proxy: { '/api': 'http://127.0.0.1:3817' } },
 });

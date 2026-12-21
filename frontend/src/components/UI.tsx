@@ -1,5 +1,30 @@
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import {
+  Activity,
+  AudioLines,
+  Bot,
+  ChartColumn,
+  CalendarDays,
+  ChevronRight,
+  CircleAlert,
+  CircleUser,
+  FileText,
+  House,
+  LayoutDashboard,
+  ListMusic,
+  LogOut,
+  Music2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Server,
+  Settings,
+  Trash2,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
 import {
   Select,
   Button,
@@ -11,46 +36,44 @@ import {
   Skeleton,
 } from '@tnvn/cli-ui';
 import { useUI } from '../stores/ui';
+import { Glyph, ThemeSegments, isIconName, type IconName } from './M3';
 export { Select, Button, Input, Card, EmptyState, Modal, ToggleSwitch, Skeleton };
-const paths: Record<string, string> = {
-  bot: 'M8 7V4m8 3V4M6 8h12a2 2 0 0 1 2 2v9H4v-9a2 2 0 0 1 2-2ZM8 12h1m6 0h1M9 16h6M1 11v5m22-5v5',
-  grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
-  server: 'M4 3h16v7H4zM4 14h16v7H4zM7 6h.01M7 17h.01M11 6h6m-6 11h6',
-  music: 'M9 18V5l12-2v13M9 7l12-2M9 18a3 3 0 1 1-3-3h3m12 1a3 3 0 1 1-3-3h3',
-  logs: 'M5 3h14v18H5zM8 7h8M8 11h8M8 15h5',
-  settings:
-    'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm-2-5h4l1 3 3 1 3 2v4l-3 2-1 3-2 3h-4l-2-3-3-1-3-2v-4l3-2 1-3Z',
-  refresh: 'M20 7a9 9 0 1 0 1 9M20 3v5h-5',
-  logout: 'M9 4H4v16h5m5-12 4 4-4 4m-6-4h12',
-  arrow: 'm9 5 7 7-7 7',
-  check: 'm5 12 4 4L19 6',
-  search: 'M20 20l-5-5M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
-  plus: 'M12 5v14M5 12h14',
-  close: 'm6 6 12 12M6 18 18 6',
-  edit: 'm15 4 5 5M4 20l5-1L21 7l-4-4L5 15z',
-  clock: 'M12 7v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z',
-  pulse: 'M2 12h4l3-8 6 16 3-8h4',
-  menu: 'M4 6h16M4 12h16M4 18h16',
-  code: 'm8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16',
-  shield: 'M12 3l8 4v5c0 5-8 9-8 9s-8-4-8-9V7zM9 12l2 2 4-4',
-  trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+const aliases: Record<string, IconName> = {
+  grid: 'dashboard',
+  arrow: 'chevron',
+  clock: 'schedule',
+  pulse: 'insights',
 };
-export function Icon({ name, size = 18 }: { name: string; size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d={paths[name] || paths.bot} />
-    </svg>
-  );
+const symbols: Record<string, LucideIcon> = {
+  grid: LayoutDashboard,
+  server: Server,
+  music: Music2,
+  logs: FileText,
+  clock: CalendarDays,
+  chart: ChartColumn,
+  settings: Settings,
+  pulse: Activity,
+  refresh: RefreshCw,
+  search: Search,
+  account: CircleUser,
+  logout: LogOut,
+  home: House,
+  arrow: ChevronRight,
+  chevron: ChevronRight,
+  edit: Pencil,
+  trash: Trash2,
+  close: X,
+  bot: Bot,
+  queue: ListMusic,
+  headphones: AudioLines,
+  error: CircleAlert,
+  plus: Plus,
+};
+export function Icon({ name, size = 20 }: { name: string; size?: number }) {
+  const Symbol = symbols[name];
+  if (Symbol) return <Symbol size={size} aria-hidden />;
+  const glyph = aliases[name] ?? (isIconName(name) ? name : 'bot');
+  return <Glyph name={glyph} size={size} />;
 }
 export function Badge({
   children,
@@ -89,24 +112,8 @@ export function duration(s = 0) {
 }
 export const trackTime = (ms = 0) =>
   `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
-export function ThemePicker() {
-  const theme = useUI((s) => s.theme),
-    setTheme = useUI((s) => s.setTheme);
-  return (
-    <div className="theme-picker">
-      <Select
-        ariaLabel="Giao diện"
-        size="sm"
-        value={theme}
-        onChange={(v) => setTheme(v as typeof theme)}
-        options={[
-          { value: 'white', label: 'Trắng' },
-          { value: 'dark', label: 'Đen' },
-          { value: 'auto', label: 'Hệ thống' },
-        ]}
-      />
-    </div>
-  );
+export function ThemePicker({ compact = false }: { compact?: boolean }) {
+  return <ThemeSegments compact={compact} />;
 }
 export function Heading({
   title,
@@ -119,21 +126,18 @@ export function Heading({
 }) {
   return (
     <div className="page-heading">
-      <div>
-        <div className="eyebrow">
-          <i className="dot" /> CONTROL CENTER
-        </div>
+      <div className="page-heading-text">
         <h1>{title}</h1>
         <p className="description">{description}</p>
       </div>
-      {action}
+      {action && <div className="page-actions">{action}</div>}
     </div>
   );
 }
 export function Refresh({ onClick }: { onClick: () => void }) {
   return (
-    <Button variant="secondary" onClick={onClick}>
-      <Icon name="refresh" />
+    <Button variant="secondary" aria-label="Làm mới" onClick={onClick}>
+      <Icon name="refresh" size={18} />
       <span className="refresh-label">Làm mới</span>
     </Button>
   );
@@ -149,7 +153,7 @@ export function Footer() {
 export function ErrorNotice({ message, retry }: { message: string; retry?: () => void }) {
   return (
     <div role="alert" className="notice error">
-      <Icon name="pulse" />
+      <Icon name="error" />
       <span className="spacer">{message}</span>
       {retry && (
         <Button variant="ghost" onClick={retry}>
@@ -250,27 +254,56 @@ export function Tabs({
 }) {
   const reduce = useReducedMotion();
   const id = useId();
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const tab = list.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (tab && list.current && list.current.scrollWidth > list.current.clientWidth)
+      list.current.scrollTo({
+        left: tab.offsetLeft - (list.current.clientWidth - tab.offsetWidth) / 2,
+        behavior: reduce ? 'auto' : 'smooth',
+      });
+  }, [value, reduce]);
   return (
-    <div className="tabs" role="tablist">
-      {items.map((item) => (
+    <div className="tabs" role="tablist" ref={list}>
+      {items.map((item, index) => (
         <button
           type="button"
           key={item.value}
           role="tab"
           aria-selected={value === item.value}
-          className={`tab ${value === item.value ? 'active' : ''}`}
+          tabIndex={value === item.value ? 0 : -1}
+          onKeyDown={(e) => {
+            const next = (
+              {
+                ArrowRight: index + 1,
+                ArrowLeft: index - 1,
+                ArrowDown: index + 1,
+                ArrowUp: index - 1,
+                Home: 0,
+                End: items.length - 1,
+              } as Record<string, number>
+            )[e.key];
+            if (next === undefined) return;
+            e.preventDefault();
+            const i = (next + items.length) % items.length;
+            list.current?.querySelectorAll('button')[i]?.focus();
+            onChange(items[i].value);
+          }}
+          className={`tab m3-ripple ${value === item.value ? 'active' : ''}`}
           onClick={() => onChange(item.value)}
         >
-          {item.label}
-          {value === item.value && (
-            <motion.span
-              className="tab-indicator"
-              layoutId={id}
-              transition={
-                reduce ? { duration: 0 } : { type: 'spring', stiffness: 450, damping: 38 }
-              }
-            />
-          )}
+          <span className="tab-label">
+            {item.label}
+            {value === item.value && (
+              <motion.span
+                className="tab-indicator"
+                layoutId={id}
+                transition={
+                  reduce ? { duration: 0 } : { type: 'spring', stiffness: 450, damping: 38 }
+                }
+              />
+            )}
+          </span>
         </button>
       ))}
     </div>
@@ -292,14 +325,49 @@ export function Toasts() {
             exit={{ opacity: 0, y: reduce ? 0 : 8 }}
             transition={{ duration: 0.18 }}
           >
-            <Icon name={t.error ? 'pulse' : 'check'} />
+            <Icon name={t.error ? 'error' : 'check'} />
             <span>{t.message}</span>
-            <button onClick={() => dismiss(t.id)} aria-label="Đóng thông báo">
-              <Icon name="close" size={15} />
+            <button className="m3-ripple" onClick={() => dismiss(t.id)} aria-label="Đóng thông báo">
+              <Icon name="close" size={18} />
             </button>
           </motion.div>
         ))}
       </AnimatePresence>
     </div>
+  );
+}
+
+export function Ranking({
+  items,
+  unit,
+}: {
+  items: { key: string; label: ReactNode; sub?: string; value: number }[];
+  unit: string;
+}) {
+  const max = Math.max(1, ...items.map((i) => i.value));
+  if (!items.length)
+    return (
+      <EmptyState title="Chưa có dữ liệu" description="Dữ liệu sẽ xuất hiện khi có hoạt động." />
+    );
+  return (
+    <ol className="ranking">
+      {items.map((item, index) => (
+        <li key={item.key + index}>
+          <span className="ranking-index">{index + 1}</span>
+          <div className="ranking-body">
+            <div className="ranking-label">
+              <span>{item.label}</span>
+              <strong>
+                {item.value} {unit}
+              </strong>
+            </div>
+            {item.sub && <div className="small muted">{item.sub}</div>}
+            <div className="ranking-bar">
+              <i style={{ width: `${(item.value / max) * 100}%` }} />
+            </div>
+          </div>
+        </li>
+      ))}
+    </ol>
   );
 }

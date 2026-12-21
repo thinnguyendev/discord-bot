@@ -42,7 +42,7 @@ services:
       - lavalink-plugins:/opt/Lavalink/plugins
   app:
     build: ..
-    image: thinnguyen-discord-bot:go
+    image: thinnguyen-discord-bot:rust-aio
     restart: unless-stopped
     env_file: ../.env
     ports:

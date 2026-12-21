@@ -1,28 +1,27 @@
 FROM node:22-bookworm-slim AS frontend
 RUN npm install -g bun@1.3.14
-WORKDIR /src/frontend
+WORKDIR /build/frontend
 COPY frontend/package.json frontend/bun.lock ./
-COPY frontend/shared/cli-ui/package.json ./shared/cli-ui/package.json
+COPY frontend/shared/cli-ui/package.json shared/cli-ui/package.json
 RUN bun install --frozen-lockfile
 COPY frontend ./
 RUN bun run build
 
-FROM golang:1.26-bookworm AS build
-WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
-COPY assets.go ./
-COPY cmd ./cmd
-COPY internal ./internal
-COPY --from=frontend /src/web ./web
-COPY migrations ./migrations
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/discord-control ./cmd/server
+FROM rust:bookworm AS rust
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --release --locked -j 3
+COPY src src
+COPY migrations migrations
+COPY --from=frontend /build/web web
+COPY frontend/src/services/catalog.json frontend/src/services/catalog.json
+RUN touch src/main.rs && cargo build --release --locked -j 3
 
-FROM alpine:3.22
-RUN apk add --no-cache ca-certificates tzdata && addgroup -S app && adduser -S -G app -u 1000 app
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates wget tzdata && apt-get clean
 WORKDIR /app
-COPY --from=build /out/discord-control /app/discord-control
-RUN mkdir runtime && chown app:app runtime
-USER app
+RUN mkdir runtime && chown 1000:1000 runtime
+COPY --from=rust /build/target/release/discord-control /app/discord-control
+USER 1000:1000
 EXPOSE 3000
 CMD ["/app/discord-control"]

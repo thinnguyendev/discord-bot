@@ -5,6 +5,15 @@ import (
 	"regexp"
 )
 
+var snowflakePattern = regexp.MustCompile(`^[0-9]{1,20}$`)
+
+func discordSnowflake(id string) bool { return snowflakePattern.MatchString(id) }
+func discordUserMention(id string) string {
+	if discordSnowflake(id) {
+		return "<@" + id + ">"
+	}
+	return id
+}
 func userTag(user *discordgo.User) string {
 	if user == nil || user.Username == "" {
 		return ""

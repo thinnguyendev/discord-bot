@@ -27,8 +27,12 @@ type Track struct {
 		URI        string `json:"uri"`
 		Artwork    string `json:"artworkUrl"`
 		IsStream   bool   `json:"isStream"`
+		IsSeekable bool   `json:"isSeekable"`
 	} `json:"info"`
-	UserData map[string]any `json:"userData,omitempty"`
+	UserData        map[string]any `json:"userData,omitempty"`
+	ID              string         `json:"id,omitempty"`
+	RequestedBy     string         `json:"requestedBy,omitempty"`
+	RequestedByName string         `json:"requestedByName,omitempty"`
 }
 type Player struct {
 	GuildID                  string  `json:"guildId"`
@@ -40,8 +44,19 @@ type Player struct {
 	Volume                   int     `json:"volume"`
 	Position                 int64   `json:"positionMs"`
 	Connected                bool    `json:"connected"`
+	Loop                     string  `json:"loop"`
+	LastChannelID            string  `json:"-"`
 	Failures                 int     `json:"-"`
-	Session, Endpoint, Token string  `json:"-"`
+	halted                   bool
+	played                   bool
+	nowMessage, nowChannel   string
+	historyID                string
+	trackStarted             time.Time
+	updatedAt                time.Time
+	resumeID                 string
+	resumePos                int64
+	emptyTimer, closedTimer  *time.Timer
+	Session, Endpoint, Token string `json:"-"`
 	voiceSync                sync.Mutex
 	voiceVersion             uint64
 	sentVersion              uint64
@@ -62,10 +77,13 @@ type Music struct {
 	sources   []string
 	plugins   []string
 	closeMu   sync.Mutex
+	dirtyMu   sync.Mutex
+	dirtySet  map[string]bool
+	restored  atomic.Bool
 }
 
 func NewMusic(b *Bot) *Music {
-	return &Music{bot: b, http: &http.Client{Timeout: 20 * time.Second}, players: map[string]*Player{}, sources: []string{}, plugins: []string{}}
+	return &Music{bot: b, http: &http.Client{Timeout: 20 * time.Second}, players: map[string]*Player{}, sources: []string{}, plugins: []string{}, dirtySet: map[string]bool{}}
 }
 func (m *Music) request(ctx context.Context, method, path string, body any, out any) error {
 	var reader io.Reader
@@ -103,6 +121,7 @@ func (m *Music) Run(ctx context.Context, user string) {
 	}
 	defer m.running.Store(false)
 	go m.reconcileLoop(ctx)
+	go m.flushLoop(ctx)
 	delay := time.Second
 	for ctx.Err() == nil {
 		u, e := url.Parse(m.bot.app.cfg.LavaURL)
@@ -168,8 +187,13 @@ func (m *Music) Run(ctx context.Context, user string) {
 					if p := m.players[gid]; p != nil {
 						p.Position = state.Position
 						p.Connected = state.Connected
+						p.updatedAt = time.Now()
 						if p.Position >= 3000 {
 							p.Failures = 0
+						}
+						if state.Connected && p.closedTimer != nil {
+							p.closedTimer.Stop()
+							p.closedTimer = nil
 						}
 					}
 					m.mu.Unlock()
@@ -227,15 +251,20 @@ func (m *Music) reconcileLoop(ctx context.Context) {
 func (m *Music) reconcileFinished(ctx context.Context) {
 	type candidate struct {
 		guild string
-		track *Track
+		track Track
 	}
 	m.mu.Lock()
 	sid := m.session
 	var candidates []candidate
 	if m.connected.Load() && sid != "" {
 		for guild, p := range m.players {
-			if p.Current != nil && p.Connected && !p.Paused && len(p.Queue) > 0 && !p.Current.Info.IsStream && p.Current.Info.Length > 0 && p.Position > 0 && p.Position >= p.Current.Info.Length-10000 {
-				candidates = append(candidates, candidate{guild, p.Current})
+			if p.Current == nil || p.Paused || p.Current.Info.IsStream {
+				continue
+			}
+			nearEnd := p.Current.Info.Length > 0 && p.Position > 0 && p.Position >= p.Current.Info.Length-10000
+			stalled := !p.updatedAt.IsZero() && time.Since(p.updatedAt) > 45*time.Second
+			if nearEnd || stalled {
+				candidates = append(candidates, candidate{guild, *p.Current})
 			}
 		}
 	}
@@ -246,18 +275,14 @@ func (m *Music) reconcileFinished(ctx context.Context) {
 			continue
 		}
 		m.mu.Lock()
-		p := m.players[c.guild]
-		if m.session != sid || p == nil || p.Current != c.track || !p.Connected || p.Paused || len(p.Queue) == 0 {
-			m.mu.Unlock()
+		same := m.session == sid
+		m.mu.Unlock()
+		if !same {
 			continue
 		}
-		p.Current = nil
-		p.Position = 0
-		p.Failures = 0
-		m.mu.Unlock()
-		m.bot.app.record("warn", "Khôi phục chuyển bài sau khi mất sự kiện kết thúc")
-		if err := m.next(c.guild); err != nil {
-			m.bot.app.record("error", "Không thể phát bài tiếp theo: "+err.Error())
+		if outcome := m.endTrack(c.guild, c.track, "finished"); outcome.ended {
+			m.bot.app.record("warn", "Khôi phục chuyển bài sau khi mất sự kiện kết thúc")
+			m.advance(c.guild, outcome)
 		}
 	}
 }
@@ -288,6 +313,7 @@ func (m *Music) onReady(ctx context.Context, sid string, resumed bool) {
 		}
 		m.mu.Unlock()
 	}
+	go m.restore(ctx)
 	if !resumed {
 		m.mu.Lock()
 		ids := []string{}
@@ -422,7 +448,7 @@ func (m *Music) Join(guild, channel, text string) error {
 	m.mu.Lock()
 	p := m.players[guild]
 	if p == nil {
-		p = &Player{GuildID: guild, Queue: []Track{}, Volume: volume}
+		p = &Player{GuildID: guild, Queue: []Track{}, Volume: volume, Loop: "off"}
 		m.players[guild] = p
 	}
 	if p.ChannelID != "" && p.ChannelID != channel && p.Current != nil {
@@ -477,8 +503,13 @@ func (m *Music) Join(guild, channel, text string) error {
 			m.mu.Lock()
 			p = m.players[guild]
 			synced := p != nil && p.ChannelID == channel && p.Session != "" && p.Endpoint != "" && p.Token != "" && p.voiceVersion != 0 && p.sentVersion == p.voiceVersion
+			if synced {
+				p.LastChannelID = channel
+			}
 			m.mu.Unlock()
 			if synced {
+				m.dirty(guild)
+				go m.checkEmpty(guild)
 				return nil
 			}
 		}
@@ -489,37 +520,6 @@ func (m *Music) Join(guild, channel, text string) error {
 			return musicUserError("Discord chưa gửi đủ voice state. Kiểm tra quyền bot rồi thử /join lại.")
 		case <-tick.C:
 		}
-	}
-}
-func (m *Music) VoiceState(v *discordgo.VoiceStateUpdate) {
-	if v.UserID != m.bot.UserID() {
-		return
-	}
-	m.mu.Lock()
-	p := m.players[v.GuildID]
-	if p != nil {
-		if v.ChannelID == "" {
-			if time.Now().Before(p.joinUntil) {
-				p.Session = ""
-				m.mu.Unlock()
-				return
-			}
-			p.ChannelID = ""
-			p.Session = ""
-			p.Token = ""
-			p.Endpoint = ""
-			p.Connected = false
-			p.Current = nil
-			p.Queue = []Track{}
-		} else {
-			p.ChannelID = v.ChannelID
-			p.Session = v.SessionID
-			p.voiceVersion++
-		}
-	}
-	m.mu.Unlock()
-	if p != nil && v.ChannelID != "" {
-		go m.syncVoice(v.GuildID)
 	}
 }
 func (m *Music) VoiceServer(v *discordgo.VoiceServerUpdate) {
@@ -567,320 +567,4 @@ func (m *Music) syncVoice(guild string) error {
 		m.mu.Unlock()
 	}
 	return e
-}
-func (m *Music) Enqueue(guild, voice, text, user string, tracks []Track) error {
-	if len(tracks) == 0 {
-		return musicUserError("Không có bài hát.")
-	}
-	if e := m.Join(guild, voice, text); e != nil {
-		return e
-	}
-	for i := range tracks {
-		tracks[i].UserData = map[string]any{"requestedById": user}
-	}
-	m.mu.Lock()
-	p := m.players[guild]
-	if p == nil || p.ChannelID != voice {
-		m.mu.Unlock()
-		return musicUserError("Kết nối voice đã thay đổi. Hãy thử lại.")
-	}
-	p.Queue = append(p.Queue, tracks...)
-	start := p.Current == nil
-	if start {
-		p.Failures = 0
-	}
-	m.mu.Unlock()
-	if start {
-		return m.next(guild)
-	}
-	return nil
-}
-func (m *Music) next(guild string) error {
-	m.mu.Lock()
-	p := m.players[guild]
-	if p != nil && p.Current != nil {
-		m.mu.Unlock()
-		return nil
-	}
-	if p == nil || len(p.Queue) == 0 {
-		if p != nil {
-			p.Current = nil
-			p.Position = 0
-		}
-		m.mu.Unlock()
-		return nil
-	}
-	track := p.Queue[0]
-	p.Queue = p.Queue[1:]
-	p.Current = &track
-	p.Paused = false
-	p.Position = 0
-	p.failedEncoded = ""
-	m.mu.Unlock()
-	if e := m.play(guild, track); e != nil {
-		m.mu.Lock()
-		if p = m.players[guild]; p != nil && p.Current == &track {
-			p.Queue = append([]Track{track}, p.Queue...)
-			p.Current = nil
-			p.Paused = true
-		}
-		m.mu.Unlock()
-		return e
-	}
-	return nil
-}
-func (m *Music) play(guild string, t Track) error {
-	m.mu.Lock()
-	p := m.players[guild]
-	if p == nil {
-		m.mu.Unlock()
-		return musicUserError("Player không tồn tại.")
-	}
-	volume := p.Volume
-	paused := p.Paused
-	position := p.Position
-	m.mu.Unlock()
-	return m.update(guild, map[string]any{"track": map[string]any{"encoded": t.Encoded, "userData": t.UserData}, "volume": volume, "paused": paused, "position": position})
-}
-func (m *Music) Leave(guild string) error {
-	m.mu.Lock()
-	sid := m.session
-	delete(m.players, guild)
-	m.mu.Unlock()
-	if sid != "" && m.connected.Load() {
-		if e := m.request(m.bot.ctx, "DELETE", "/v4/sessions/"+sid+"/players/"+guild, nil, nil); e != nil {
-			m.bot.app.record("warn", e.Error())
-		}
-	}
-	return m.bot.session.ChannelVoiceJoinManual(guild, "", false, true)
-}
-func (m *Music) Pause(guild string, value bool) error {
-	m.mu.Lock()
-	p := m.players[guild]
-	if p == nil || p.Current == nil {
-		m.mu.Unlock()
-		return musicUserError("Chưa có bài đang phát.")
-	}
-	m.mu.Unlock()
-	if e := m.update(guild, map[string]any{"paused": value}); e != nil {
-		return e
-	}
-	m.mu.Lock()
-	if p = m.players[guild]; p != nil {
-		p.Paused = value
-	}
-	m.mu.Unlock()
-	return nil
-}
-func (m *Music) Volume(guild string, value int) error {
-	if value < 0 || value > 200 {
-		return musicUserError("Âm lượng phải từ 0 đến 200.")
-	}
-	m.mu.Lock()
-	p := m.players[guild]
-	m.mu.Unlock()
-	if p == nil {
-		return musicUserError("Bot chưa vào voice.")
-	}
-	if e := m.update(guild, map[string]any{"volume": value}); e != nil {
-		return e
-	}
-	m.mu.Lock()
-	if p = m.players[guild]; p != nil {
-		p.Volume = value
-	}
-	m.mu.Unlock()
-	_, e := m.bot.app.db.Exec(m.bot.ctx, `UPDATE "GuildConfig" SET "musicVolume"=$2,"updatedAt"=CURRENT_TIMESTAMP WHERE "guildId"=$1`, guild, value)
-	return e
-}
-func (m *Music) Skip(guild string, position int, all bool) error {
-	m.mu.Lock()
-	p := m.players[guild]
-	if p == nil {
-		m.mu.Unlock()
-		return musicUserError("Chưa có player.")
-	}
-	if position > 0 && !all {
-		if position > len(p.Queue) {
-			m.mu.Unlock()
-			return musicUserError("Vị trí queue không hợp lệ.")
-		}
-		p.Queue = append(p.Queue[:position-1], p.Queue[position:]...)
-		m.mu.Unlock()
-		return nil
-	}
-	if all {
-		p.Queue = []Track{}
-	}
-	p.Current = nil
-	m.mu.Unlock()
-	if e := m.update(guild, map[string]any{"track": map[string]any{"encoded": nil}}); e != nil {
-		return e
-	}
-	return m.next(guild)
-}
-func (m *Music) SyncGuild(guild string, enabled bool, volume int) {
-	if !enabled {
-		m.Leave(guild)
-		return
-	}
-	m.mu.Lock()
-	p := m.players[guild]
-	m.mu.Unlock()
-	if p != nil {
-		if e := m.Volume(guild, volume); e != nil {
-			m.bot.app.record("error", e.Error())
-		}
-	}
-}
-func (m *Music) event(msg map[string]json.RawMessage) {
-	var kind, guild string
-	json.Unmarshal(msg["type"], &kind)
-	json.Unmarshal(msg["guildId"], &guild)
-	var track Track
-	json.Unmarshal(msg["track"], &track)
-	m.mu.Lock()
-	p := m.players[guild]
-	if p == nil {
-		m.mu.Unlock()
-		return
-	}
-	text := p.TextID
-	switch kind {
-	case "TrackStartEvent":
-		if p.Current == nil || p.Current.Encoded != track.Encoded {
-			m.mu.Unlock()
-			return
-		}
-		m.mu.Unlock()
-		go func() {
-			_, err := m.bot.session.ChannelMessageSendComplex(text, &discordgo.MessageSend{Content: "Đang phát **" + truncate(track.Info.Title, 180) + "**", Components: playerComponents(), AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}})
-			if err != nil {
-				m.bot.app.record("error", "Player notification: "+err.Error())
-			}
-		}()
-		return
-	case "TrackExceptionEvent":
-		if p.Current == nil || p.Current.Encoded != track.Encoded {
-			m.mu.Unlock()
-			return
-		}
-		p.failedEncoded = track.Encoded
-		var ex struct {
-			Message string `json:"message"`
-			Cause   string `json:"cause"`
-		}
-		json.Unmarshal(msg["exception"], &ex)
-		m.mu.Unlock()
-		m.bot.app.record("error", "Playback "+track.Info.Identifier+": "+ex.Message+" "+truncate(ex.Cause, 300))
-		go m.bot.send(text, "Không phát được **"+truncate(track.Info.Title, 150)+"**. "+playbackFailureMessage(track, ex.Message, ex.Cause))
-		return
-	case "TrackEndEvent":
-		var reason string
-		json.Unmarshal(msg["reason"], &reason)
-		if reason == "replaced" || reason == "stopped" || reason == "cleanup" || p.Current == nil || p.Current.Encoded != track.Encoded {
-			m.mu.Unlock()
-			return
-		}
-		p.Current = nil
-		p.Position = 0
-		if reason == "loadFailed" || p.failedEncoded == track.Encoded {
-			p.Failures++
-		} else {
-			p.Failures = 0
-		}
-		if p.Failures >= 3 {
-			p.Paused = true
-			m.mu.Unlock()
-			go m.bot.send(text, "Đã dừng tự chuyển bài sau 3 lần phát lỗi liên tiếp. Các bài còn lại vẫn được giữ trong queue; kiểm tra nguồn nhạc rồi dùng /play.")
-			return
-		}
-		m.mu.Unlock()
-		// Do not block the WebSocket reader while Lavalink handles the next
-		// player update: it must remain able to receive track and voice events.
-		go func() {
-			if e := m.next(guild); e != nil {
-				m.bot.app.record("error", "Không thể phát bài tiếp theo: "+e.Error())
-				m.bot.send(text, "Không thể phát bài tiếp theo. Bài hát vẫn được giữ trong hàng chờ; hãy thử lại /play.")
-			}
-		}()
-		return
-	case "TrackStuckEvent":
-		if p.Current == nil || p.Current.Encoded != track.Encoded {
-			m.mu.Unlock()
-			return
-		}
-		m.mu.Unlock()
-		m.bot.app.record("warn", "Track stuck: "+track.Info.Identifier)
-		m.Skip(guild, 0, false)
-		return
-	case "WebSocketClosedEvent":
-		p.Connected = false
-		var code int
-		var reason string
-		json.Unmarshal(msg["code"], &code)
-		json.Unmarshal(msg["reason"], &reason)
-		m.mu.Unlock()
-		m.bot.app.record("warn", fmt.Sprintf("Voice gateway closed %d: %s", code, reason))
-		return
-	}
-	m.mu.Unlock()
-}
-func (m *Music) Status() map[string]any {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	sessions := []map[string]any{}
-	queued, active := 0, 0
-	for _, p := range m.players {
-		q := len(p.Queue)
-		queued += q
-		if p.Current != nil {
-			active++
-		}
-		sessions = append(sessions, map[string]any{"guildId": p.GuildID, "voiceChannelId": p.ChannelID, "currentTrack": p.Current, "queueLength": q, "paused": p.Paused, "volume": p.Volume, "positionMs": p.Position, "connected": p.Connected})
-	}
-	return map[string]any{"connected": m.connected.Load(), "nodeVersion": m.version, "sources": append([]string{}, m.sources...), "plugins": append([]string{}, m.plugins...), "lastError": m.lastError, "sessions": sessions, "queuedTracks": queued, "activeTracks": active}
-}
-func (m *Music) PlayingTitle() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, p := range m.players {
-		if p.Current != nil && !p.Paused {
-			return p.Current.Info.Title
-		}
-	}
-	return ""
-}
-func (m *Music) Queue(guild string, page, size int) (string, int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	p := m.players[guild]
-	if p == nil {
-		return "Hàng chờ trống.", 1
-	}
-	if size < 5 || size > 25 {
-		size = 10
-	}
-	pages := (len(p.Queue) + size - 1) / size
-	if pages < 1 {
-		pages = 1
-	}
-	if page < 0 {
-		page = 0
-	}
-	if page >= pages {
-		page = pages - 1
-	}
-	var out strings.Builder
-	if p.Current != nil {
-		out.WriteString("**Đang phát:** " + truncate(p.Current.Info.Title, 150) + "\n")
-	}
-	fmt.Fprintf(&out, "**Hàng chờ · trang %d/%d**\n", page+1, pages)
-	for n := page * size; n < len(p.Queue) && n < (page+1)*size; n++ {
-		fmt.Fprintf(&out, "%d. %s\n", n+1, truncate(p.Queue[n].Info.Title, 65))
-	}
-	if len(p.Queue) == 0 {
-		out.WriteString("Không có bài tiếp theo.")
-	}
-	return out.String(), pages
 }

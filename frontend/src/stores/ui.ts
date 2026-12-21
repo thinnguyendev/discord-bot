@@ -18,15 +18,19 @@ interface UI {
 const apply = (v: Theme) => {
   document.documentElement.dataset.theme =
     v === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'white') : v;
-  localStorage.setItem('discord-theme', v);
 };
 const stored = localStorage.getItem('discord-theme');
 const initial: Theme =
-  stored === 'dark' || stored === 'white' || stored === 'auto' ? stored : 'white';
+  stored === 'dark' || stored === 'white' || stored === 'auto'
+    ? stored
+    : location.pathname === '/'
+      ? 'dark'
+      : 'auto';
 apply(initial);
 export const useUI = create<UI>((set, get) => ({
   theme: initial,
   setTheme: (v) => {
+    localStorage.setItem('discord-theme', v);
     apply(v);
     set({ theme: v });
   },

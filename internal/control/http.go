@@ -37,6 +37,16 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("PUT /api/schedules/{id}", a.saveSchedule)
 	m.HandleFunc("DELETE /api/schedules/{id}", a.deleteSchedule)
 	m.HandleFunc("GET /api/channels/{id}", a.channels)
+	m.HandleFunc("GET /api/music", a.musicPlayers)
+	m.HandleFunc("POST /api/music/{guild}/control", a.musicControl)
+	m.HandleFunc("POST /api/music/{guild}/volume", a.musicVolume)
+	m.HandleFunc("POST /api/music/{guild}/loop", a.musicLoop)
+	m.HandleFunc("POST /api/music/{guild}/seek", a.musicSeek)
+	m.HandleFunc("POST /api/music/{guild}/tracks", a.musicAdd)
+	m.HandleFunc("DELETE /api/music/{guild}/queue/{id}", a.musicRemove)
+	m.HandleFunc("POST /api/music/{guild}/queue/{id}/move", a.musicMove)
+	m.HandleFunc("GET /api/stats", a.stats)
+	m.HandleFunc("GET /api/history", a.history)
 	web, _ := fs.Sub(a.assets, "web")
 	static := http.StripPrefix("/assets/", http.FileServer(http.FS(web)))
 	m.Handle("GET /assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -79,11 +89,18 @@ func (a *App) routes() http.Handler {
 				fail(w, 403, "Nguồn yêu cầu không hợp lệ.")
 				return
 			}
+			var adminID, adminName string
 			if r.URL.Path != "/api/login" && r.URL.Path != "/api/healthz" {
-				if _, _, e := a.session(r); e != nil {
+				id, name, e := a.session(r)
+				if e != nil {
 					fail(w, 401, "Vui lòng đăng nhập.")
 					return
 				}
+				adminID, adminName = id, name
+			}
+			if r.Method != "GET" {
+				a.audit(w, r, adminID, adminName, m)
+				return
 			}
 		}
 		m.ServeHTTP(w, r)
@@ -125,9 +142,14 @@ func (a *App) channels(w http.ResponseWriter, r *http.Request) {
 }
 func (a *App) saveGuild(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		BotEnabled   bool   `json:"botEnabled"`
-		LogChannelID string `json:"logChannelId"`
-		MusicVolume  int    `json:"musicVolume"`
+		BotEnabled         bool    `json:"botEnabled"`
+		LogChannelID       string  `json:"logChannelId"`
+		MusicVolume        int     `json:"musicVolume"`
+		EmptyLeaveSeconds  *int    `json:"emptyLeaveSeconds"`
+		MaxQueueLength     *int    `json:"maxQueueLength"`
+		PlaylistLimit      *int    `json:"playlistLimit"`
+		AnnounceNowPlaying *bool   `json:"announceNowPlaying"`
+		MusicChannelID     *string `json:"musicChannelId"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -136,7 +158,14 @@ func (a *App) saveGuild(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Âm lượng hoặc channel ID không hợp lệ.")
 		return
 	}
-	tag, e := a.db.Exec(r.Context(), `UPDATE "GuildConfig" SET "botEnabled"=$1,"logChannelId"=NULLIF($2,''),"musicVolume"=$3,"updatedAt"=CURRENT_TIMESTAMP WHERE "guildId"=$4`, in.BotEnabled, in.LogChannelID, in.MusicVolume, r.PathValue("id"))
+	if (in.EmptyLeaveSeconds != nil && (*in.EmptyLeaveSeconds < 0 || *in.EmptyLeaveSeconds > 3600)) || (in.MaxQueueLength != nil && (*in.MaxQueueLength < 10 || *in.MaxQueueLength > 2000)) || (in.PlaylistLimit != nil && (*in.PlaylistLimit < 1 || *in.PlaylistLimit > 500)) || (in.MusicChannelID != nil && *in.MusicChannelID != "" && !snowflake(*in.MusicChannelID)) {
+		fail(w, 400, "Cấu hình nhạc không hợp lệ: tự rời 0–3600 giây, hàng chờ 10–2000 bài, playlist 1–500 bài.")
+		return
+	}
+	tag, e := a.db.Exec(r.Context(), `UPDATE "GuildConfig" SET "botEnabled"=$1,"logChannelId"=NULLIF($2,''),"musicVolume"=$3,
+		"emptyLeaveSeconds"=COALESCE($5,"emptyLeaveSeconds"),"maxQueueLength"=COALESCE($6,"maxQueueLength"),"playlistLimit"=COALESCE($7,"playlistLimit"),
+		"announceNowPlaying"=COALESCE($8,"announceNowPlaying"),"musicChannelId"=CASE WHEN $9::text IS NULL THEN "musicChannelId" ELSE NULLIF($9,'') END,
+		"updatedAt"=CURRENT_TIMESTAMP WHERE "guildId"=$4`, in.BotEnabled, in.LogChannelID, in.MusicVolume, r.PathValue("id"), in.EmptyLeaveSeconds, in.MaxQueueLength, in.PlaylistLimit, in.AnnounceNowPlaying, in.MusicChannelID)
 	if e != nil {
 		fail(w, 500, "Không thể lưu guild.")
 		return
@@ -176,6 +205,7 @@ func (a *App) saveSystem(w http.ResponseWriter, r *http.Request) {
 		Noon            string `json:"idleNoonText"`
 		Evening         string `json:"idleEveningText"`
 		Night           string `json:"idleNightText"`
+		LogRetention    *int   `json:"logRetentionDays"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -197,7 +227,11 @@ func (a *App) saveSystem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	_, e := a.db.Exec(r.Context(), `UPDATE "SystemConfig" SET "ownerDiscordIds"=$1,"queuePageSize"=$2,"idleMorningText"=$3,"idleNoonText"=$4,"idleEveningText"=$5,"idleNightText"=$6,"updatedAt"=CURRENT_TIMESTAMP WHERE id=1`, strings.Join(ids, "\n"), in.QueuePageSize, in.Morning, in.Noon, in.Evening, in.Night)
+	if in.LogRetention != nil && (*in.LogRetention < 0 || *in.LogRetention > 3650) {
+		fail(w, 400, "Thời gian giữ log phải từ 0 đến 3650 ngày.")
+		return
+	}
+	_, e := a.db.Exec(r.Context(), `UPDATE "SystemConfig" SET "ownerDiscordIds"=$1,"queuePageSize"=$2,"idleMorningText"=$3,"idleNoonText"=$4,"idleEveningText"=$5,"idleNightText"=$6,"logRetentionDays"=COALESCE($7,"logRetentionDays"),"updatedAt"=CURRENT_TIMESTAMP WHERE id=1`, strings.Join(ids, "\n"), in.QueuePageSize, in.Morning, in.Noon, in.Evening, in.Night, in.LogRetention)
 	if e != nil {
 		fail(w, 500, "Không thể lưu cấu hình.")
 		return
@@ -241,6 +275,10 @@ func (a *App) getLogs(w http.ResponseWriter, r *http.Request) {
 		page = 1
 	}
 	size := 30
+	if q.Get("source") == "audit" {
+		a.auditLogs(w, r, page, size)
+		return
+	}
 	if q.Get("source") == "system" {
 		a.mu.Lock()
 		items := append([]Entry{}, a.logs...)

@@ -11,14 +11,17 @@
   flex: none;
 }
 .youtube-oauth-intro h3 {
-  margin: 0 0 5px;
+  margin: 0 0 4px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
 }
 .youtube-oauth-intro p,
 .youtube-oauth-connected p,
 .youtube-oauth-device p {
-  color: var(--sub);
-  font-size: 12px;
-  line-height: 1.7;
+  color: var(--md-on-surface-variant);
+  font-size: 14px;
+  line-height: 20px;
   margin: 0;
 }
 .youtube-oauth-note {
@@ -28,17 +31,18 @@
 }
 .youtube-oauth-device,
 .youtube-oauth-connected {
-  border: 1px solid var(--border);
-  background: var(--page);
-  border-radius: 9px;
+  border: 0;
+  background: var(--md-surface-high);
+  border-radius: 16px;
   padding: 20px;
 }
 .youtube-oauth-device p {
   margin: 11px 0;
 }
 .youtube-oauth-code {
-  font-family: var(--mono);
-  font-weight: 700;
+  font-family: var(--md-mono);
+  color: var(--md-primary);
+  font-weight: 500;
   letter-spacing: 0.13em;
   font-size: clamp(21px, 5vw, 30px);
   margin: 12px 0;
@@ -53,11 +57,11 @@
 }
 .youtube-oauth-link {
   text-decoration: none;
-  font-size: 12px;
-  min-height: 36px;
 }
 .youtube-oauth-connected strong {
-  font-size: 13px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
 }
 .youtube-oauth-connected p {
   margin-top: 5px;

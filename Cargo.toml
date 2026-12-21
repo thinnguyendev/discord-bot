@@ -1,0 +1,29 @@
+[package]
+name = "discord-control"
+version = "3.0.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+sqlx = { version = "0.8", default-features = false, features = ["postgres","runtime-tokio","tls-rustls-ring-webpki","json","chrono"] }
+reqwest = { version = "0.12", default-features = false, features = ["json","rustls-tls"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+twilight-gateway = "0.17"
+futures-util = "0.3"
+rand = "0.8"
+bcrypt = "0.17"
+base64 = "0.22"
+hmac = "0.12"
+sha2 = "0.10"
+aes-gcm = "0.10"
+regex = "1"
+rust-embed = {version="8",features=["debug-embed"]}
+mime_guess = "2"
+
+[profile.dev]
+debug = 0

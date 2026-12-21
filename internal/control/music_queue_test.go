@@ -86,7 +86,7 @@ func TestFailedNextTrackRemainsInQueue(t *testing.T) {
 		t.Fatal("expected update failure")
 	}
 	p := m.players["guild"]
-	if p.Current != nil || !p.Paused || len(p.Queue) != 2 || p.Queue[0].Encoded != "second" || p.Queue[1].Encoded != "third" {
+	if p.Current != nil || p.Paused || !p.halted || len(p.Queue) != 2 || p.Queue[0].Encoded != "second" || p.Queue[1].Encoded != "third" {
 		t.Fatalf("queue was not retained: %+v", p)
 	}
 }

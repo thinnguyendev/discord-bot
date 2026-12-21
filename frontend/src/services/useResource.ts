@@ -18,8 +18,9 @@ export function useResource<T>(path: string, poll = 0) {
     let queued = false;
     let controller: AbortController | undefined;
     setData(cache.get(path) as T | undefined);
-    setLoading(!cache.has(path));
+    setLoading(!!path && !cache.has(path));
     setError('');
+    if (!path) return;
     const load = async () => {
       if (!active) return;
       if (running) {

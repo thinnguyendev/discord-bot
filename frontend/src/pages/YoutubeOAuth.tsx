@@ -82,7 +82,19 @@ export function YoutubeOAuth() {
       description="Xác thực tài khoản để Lavalink truy cập nguồn nhạc YouTube"
       extra={
         <Badge ok={connected} neutral={!state?.connected}>
-          {connected ? 'Đã kết nối' : state?.connected ? 'Chờ kết nối' : 'Chưa kết nối'}
+          {connected
+            ? 'Đã kết nối'
+            : state?.connected
+              ? 'Chờ Lavalink'
+              : state?.state === 'expired'
+                ? 'Mã đã hết hạn'
+                : state?.state === 'denied'
+                  ? 'Đã từ chối'
+                  : state?.state === 'pending'
+                    ? 'Chờ xác thực'
+                    : state
+                      ? 'Chưa kết nối'
+                      : 'Đang kiểm tra'}
         </Badge>
       }
     >
@@ -138,7 +150,7 @@ export function YoutubeOAuth() {
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    Mở trang xác thực Google ↗
+                    Mở trang xác thực Google <Icon name="external" size={18} />
                   </a>
                   <Button variant="secondary" onClick={() => void poll()} disabled={busy}>
                     Tôi đã xác thực

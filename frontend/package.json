@@ -15,14 +15,17 @@
     "verify": "bun run test && bun run build"
   },
   "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource/be-vietnam-pro": "^5.3.1",
     "@tnvn/cli-ui": "workspace:*",
+    "i18next": "26.3.6",
+    "lucide-react": "^1.94.0",
+    "motion": "12.42.2",
     "react": "19.2.7",
     "react-dom": "19.2.7",
+    "react-i18next": "17.0.9",
     "react-router-dom": "7.18.1",
-    "motion": "12.42.2",
-    "zustand": "5.0.14",
-    "i18next": "26.3.6",
-    "react-i18next": "17.0.9"
+    "zustand": "5.0.14"
   },
   "devDependencies": {
     "@types/react": "19.2.17",

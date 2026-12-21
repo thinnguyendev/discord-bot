@@ -1,8 +1,8 @@
-# Discord Control — Go
+# Discord Control — Rust
 
 English | [Tiếng Việt](README.vi.md)
 
-A self-hosted Discord management application. The backend, bot, Lavalink integration, and scheduler are written in Go. The frontend uses React 19, TypeScript, Vite, Motion, and Zustand, matching the CLI Proxy API stack. Buttons, inputs, selects, modals, toggles, cards, skeletons, and theme tokens are shared from the CLI through the `frontend/shared/cli-ui` workspace, with scripts to synchronize and verify the snapshot. The frontend build is embedded in the Go binary. The interface supports animated navigation, reduced motion, three theme modes, and mobile screens.
+The default Docker build runs one Rust executable for Axum, the Twilight Discord Gateway, SQLx, scheduling and the Lavalink client. It embeds the existing React 19/TypeScript Pulse UI and SQL migrations. `Dockerfile.go` retains the previous implementation for comparison and rollback. Never run both implementations against the same bot token. The migration is not an instruction to remove third-party bots.
 
 Node.js, Next.js, Prisma, and Redis are not required at runtime. PostgreSQL stores application data, and Lavalink provides audio playback as a separate Java service.
 
@@ -13,7 +13,8 @@ Node.js, Next.js, Prisma, and Redis are not required at runtime. PostgreSQL stor
 - A dashboard showing Discord and Lavalink status, memory, uptime, and live data.
 - Per-guild bot controls, log mirror channels, and volume from 0–200%.
 - Searchable, paginated audit logs for channel changes and voice joins, leaves, and moves.
-- 12 slash commands: help, ping, play, search, pause, resume, skip, join, summon, leave, queue, and volume.
+- 39 slash commands, including moderation, announcements, polls, giveaways, member counts, XP and games. The registration and UI share `frontend/src/services/catalog.json`.
+- Gateway audit entries, permission and role changes, voice state changes and message event metadata. Detailed mirroring, reaction logs, welcome messages, voice lobbies and counter updates are opt-in per guild.
 - YouTube playback, playlists, and search through Lavalink, with track selection, player controls, and a paginated queue.
 - A public homepage and YouTube account linking under Settings → YouTube.
 - Per-command access for everyone or the owner; player controls require the user to be in the same voice channel.
@@ -37,26 +38,27 @@ New databases are initialized from the SQL files embedded in `migrations/`. Exis
 
 ## Development
 
-Use Go 1.26, Bun 1.3.14, and Node.js 22.12+ for the frontend build. Docker handles these build dependencies automatically.
+Use stable Rust, Bun 1.3.14, and Node.js 22.12+ for the frontend build. Docker handles these build dependencies automatically.
 
 ```sh
 cd frontend
 bun install --frozen-lockfile
 bun run verify
 cd ..
-go test -race ./...
-go vet ./...
-go build -trimpath -o discord-control ./cmd/server
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --release --locked
 ```
 
-The binary reads configuration from environment variables. Static assets and migrations are embedded with `go:embed`. Docker builds the frontend with Vite before compiling Go; the production container does not include a Node.js or Bun runtime. See [frontend/README.md](frontend/README.md) and [frontend/shared/cli-ui/README.md](frontend/shared/cli-ui/README.md).
+To run PostgreSQL integration tests, use a disposable database named `discord_rust_test` on `127.0.0.1`. Set `TEST_DATABASE_URL` and test-only `ADMIN_BOOTSTRAP_USERNAME` and `ADMIN_BOOTSTRAP_PASSWORD`, then run `cargo test --locked -- --include-ignored`. The integration suite writes fixtures, changes test settings and uses mock Discord/Lavalink endpoints.
 
 `APP_MODE=all|web|bot` controls which components run. Management APIs require authentication; `/api/healthz` returns only basic status without guild or voice information.
 
 ## Operational notes
 
-- The application reads the Node version's `runtime/system.log.jsonl` and `runtime/go-system.log.jsonl` for log history. Keep the runtime volume when upgrading.
-- The music queue is stored in memory and is cleared when the application restarts. Lavalink can resume a session when only its WebSocket connection is interrupted.
+- Keep `runtime/` writable by UID 1000 to retain the system log. Existing Go and Node JSONL logs are imported on startup.
+- Queues are persisted in PostgreSQL. Recent sessions (under 24 hours) rejoin if listeners are present; otherwise use `/resume`.
+- New YouTube device links need `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET` for a compatible device client. Previously linked tokens use the original encryption format and `SESSION_SECRET`.
 - Some YouTube videos require authentication. Link a Google account under Settings → YouTube using the device code. Google requests permission to manage YouTube, so consider using a separate account. OAuth does not guarantee playback of every video.
 - Lavalink must enable the youtube-source `TV` client and set `logging.request.enabled: false` to prevent refresh tokens from appearing in logs. Tokens are encrypted in PostgreSQL; protect `SESSION_SECRET` and database backups.
 - Compose runs yt-cipher internally to decipher YouTube audio URLs. The configuration pins a youtube-source snapshot containing the TV client fix and a tested yt-cipher image; monitor upstream updates as YouTube changes.

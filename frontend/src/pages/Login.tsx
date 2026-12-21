@@ -2,10 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion, useReducedMotion } from 'motion/react';
 import { Button, Input, ThemePicker, Icon } from '../components/UI';
-import { Brand } from '../components/Shell';
+import { Eye, EyeOff } from 'lucide-react';
 import { save, errorMessage } from '../services/api';
 import { useAuth } from '../stores/ui';
 export function Login() {
+  const [visible, setVisible] = useState(false);
   const [username, setUsername] = useState(''),
     [password, setPassword] = useState(''),
     [error, setError] = useState(''),
@@ -29,62 +30,30 @@ export function Login() {
   }
   return (
     <main className="login-page">
-      <section className="login-art">
-        <Brand href="/" />
-        <div className="login-copy">
-          <div className="login-motif" aria-hidden="true">
-            {[18, 30, 48, 66, 42, 28, 54, 76, 58, 36, 22, 46, 64, 40, 24].map((h, n) => (
-              <motion.i
-                key={n}
-                style={{ height: h }}
-                animate={reduce ? undefined : { scaleY: [1, 0.6, 1] }}
-                transition={{ duration: 2.2, repeat: Infinity, delay: n * 0.09, ease: 'easeInOut' }}
-              />
-            ))}
-          </div>
-          <div className="upper">YOUR SERVER. YOUR CONTROL.</div>
-          <h1>
-            Mọi hoạt động.
-            <br />
-            Một nơi quản lý.
-          </h1>
-          <p>
-            Kết nối cộng đồng, theo dõi hoạt động và điều khiển âm nhạc trong một không gian gọn
-            gàng.
-          </p>
-          <div className="login-features">
-            <span>
-              <Icon name="shield" />
-              Truy cập an toàn
-            </span>
-            <span>
-              <Icon name="pulse" />
-              Trạng thái trực tiếp
-            </span>
-          </div>
-        </div>
-        <div className="login-footer">
-          <span>DISCORD CONTROL</span>
-          <span>SELF-HOSTED MANAGEMENT</span>
-        </div>
-      </section>
-      <section className="login-form-side">
-        <Link to="/" className="login-home-link">← Về trang chủ</Link>
+      <header className="login-bar">
+        <Link reloadDocument to="/" className="login-home-link m3-ripple">
+          <Icon name="back" size={20} />
+          Về trang chủ
+        </Link>
         <div className="login-theme">
-          <ThemePicker />
+          <ThemePicker compact />
         </div>
+      </header>
+      <div className="login-layout">
         <motion.form
           className="login-form"
           onSubmit={submit}
-          initial={{ opacity: 0, y: reduce ? 0 : 12 }}
+          initial={{ opacity: 0, y: reduce ? 0 : 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, ease: [0.23, 1, 0.32, 1] }}
+          transition={{ duration: reduce ? 0.01 : 0.4, ease: [0.2, 0, 0, 1] }}
         >
-          <h2>Chào mừng trở lại</h2>
+          <img src="/assets/favicon.svg" width="42" height="42" alt="Discord Control" />
+          <h1>Chào mừng trở lại</h1>
           <p className="description">Đăng nhập để quản lý hệ thống Discord của bạn.</p>
           {error && (
-            <div className="error-text" role="alert">
-              {error}
+            <div className="notice error" role="alert">
+              <Icon name="error" />
+              <span>{error}</span>
             </div>
           )}
           <Input
@@ -100,7 +69,17 @@ export function Login() {
           <Input
             label="Mật khẩu"
             name="password"
-            type="password"
+            type={visible ? 'text' : 'password'}
+            rightElement={
+              <button
+                className="icon-btn reveal"
+                type="button"
+                aria-label={visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                onClick={() => setVisible(!visible)}
+              >
+                {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            }
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             autoComplete="current-password"
@@ -108,13 +87,13 @@ export function Login() {
             required
           />
           <Button fullWidth loading={busy} type="submit">
-            Đăng nhập <Icon name="arrow" />
+            Đăng nhập <Icon name="arrow" size={18} />
           </Button>
           <p className="login-hint">
-            <Icon name="shield" size={12} /> Phiên đăng nhập được bảo vệ trên thiết bị này.
+            <Icon name="shield" size={16} /> Phiên đăng nhập được bảo vệ trên thiết bị này.
           </p>
         </motion.form>
-      </section>
+      </div>
     </main>
   );
 }

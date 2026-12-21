@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Account } from './Account';
 import { YoutubeOAuth } from './YoutubeOAuth';
@@ -35,6 +35,7 @@ import {
   type Channel,
 } from '../services/api';
 import { useUI } from '../stores/ui';
+import { categories, commands } from '../services/commands';
 export function Settings() {
   const resource = useResource<SettingsData>('/settings'),
     guilds = useResource<Guild[]>('/guilds');
@@ -48,60 +49,65 @@ export function Settings() {
   return (
     <>
       <Heading
-        title="Cài đặt"
+        title={tab === 'schedules' ? 'Lịch gửi' : 'Cài đặt'}
         description="Quản lý hành vi bot, phân quyền và tự động hóa."
         action={<Refresh onClick={resource.reload} />}
       />
-      <Tabs
-        value={tab}
-        onChange={setTab}
-        items={[
-          { value: 'system', label: 'Cấu hình chung' },
-          { value: 'policies', label: 'Quyền lệnh' },
-          { value: 'schedules', label: 'Lịch gửi tin nhắn' },
-          { value: 'account', label: 'Tài khoản' },
-          { value: 'youtube', label: 'YouTube' },
-        ]}
-      />
-      {resource.error && <ErrorNotice message={resource.error} retry={resource.reload} />}
-      <div className="settings-layout">
-        {!resource.data ? (
-          <PageSkeleton />
-        ) : (
-          <AnimatePresence initial={false} mode="wait">
-            <motion.section
-              key={tab}
-              initial={{ opacity: 0, y: reduce ? 0 : 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: reduce ? 0 : -3 }}
-              transition={{ duration: reduce ? 0.05 : 0.14 }}
-            >
-              {tab === 'system' ? (
-                <SystemForm config={resource.data.system} />
-              ) : tab === 'policies' ? (
-                <Policies data={resource.data} />
-              ) : tab === 'youtube' ? (
-                <YoutubeOAuth />
-              ) : tab === 'account' ? (
-                <Account />
-              ) : (
-                <Schedules schedules={resource.data.schedules} guilds={guilds.data || []} />
-              )}
-            </motion.section>
-          </AnimatePresence>
+      <div className={tab === 'schedules' ? 'schedule-page' : 'preferences'}>
+        {tab !== 'schedules' && (
+          <Tabs
+            value={tab}
+            onChange={setTab}
+            items={[
+              { value: 'system', label: 'Cấu hình chung' },
+              { value: 'policies', label: 'Quyền lệnh' },
+              { value: 'account', label: 'Tài khoản' },
+              { value: 'youtube', label: 'YouTube' },
+            ]}
+          />
         )}
+        {resource.error && <ErrorNotice message={resource.error} retry={resource.reload} />}
+        <div className="settings-layout">
+          {!resource.data ? (
+            <PageSkeleton />
+          ) : (
+            <AnimatePresence initial={false} mode="wait">
+              <motion.section
+                key={tab}
+                initial={{ opacity: 0, y: reduce ? 0 : 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: reduce ? 0 : -3 }}
+                transition={{ duration: reduce ? 0.05 : 0.14 }}
+              >
+                {tab === 'system' ? (
+                  <SystemForm config={resource.data.system} />
+                ) : tab === 'policies' ? (
+                  <Policies data={resource.data} />
+                ) : tab === 'youtube' ? (
+                  <YoutubeOAuth />
+                ) : tab === 'account' ? (
+                  <Account />
+                ) : (
+                  <Schedules schedules={resource.data.schedules} guilds={guilds.data || []} />
+                )}
+              </motion.section>
+            </AnimatePresence>
+          )}
+        </div>
       </div>
       <Footer />
     </>
   );
 }
 function SystemForm({ config }: { config: SystemConfig }) {
+  const [baseline, setBaseline] = useState(config);
   const [value, setValue] = useState({ ...config }),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     notify = useUI((s) => s.notify);
   const update = <K extends keyof SystemConfig>(key: K, v: SystemConfig[K]) =>
     setValue((s) => ({ ...s, [key]: v }));
+  const dirty = JSON.stringify(baseline) !== JSON.stringify(value);
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -114,6 +120,7 @@ function SystemForm({ config }: { config: SystemConfig }) {
         idleNoonText,
         idleEveningText,
         idleNightText,
+        logRetentionDays,
       } = value;
       await save('/settings', {
         ownerDiscordIds,
@@ -122,8 +129,10 @@ function SystemForm({ config }: { config: SystemConfig }) {
         idleNoonText,
         idleEveningText,
         idleNightText,
+        logRetentionDays,
       });
       changed();
+      setBaseline(value);
       notify('Đã lưu cấu hình hệ thống.');
     } catch (e) {
       setError(errorMessage(e));
@@ -142,7 +151,7 @@ function SystemForm({ config }: { config: SystemConfig }) {
         <div className="form-grid">
           <div className="full">
             <Textarea
-              label="Owner Discord IDs"
+              label="ID Discord của chủ sở hữu"
               name="ownerDiscordIds"
               value={value.ownerDiscordIds}
               onChange={(v) => update('ownerDiscordIds', v)}
@@ -151,7 +160,7 @@ function SystemForm({ config }: { config: SystemConfig }) {
             />
           </div>
           <Input
-            label="Số bài mỗi trang queue"
+            label="Số bài mỗi trang hàng chờ"
             name="queuePageSize"
             type="number"
             min={5}
@@ -160,7 +169,17 @@ function SystemForm({ config }: { config: SystemConfig }) {
             onChange={(e) => update('queuePageSize', Number(e.target.value))}
             required
           />
-          <div />
+          <Input
+            label="Giữ log và lịch sử (ngày)"
+            name="logRetentionDays"
+            type="number"
+            min={0}
+            max={3650}
+            value={value.logRetentionDays ?? 90}
+            onChange={(e) => update('logRetentionDays', Number(e.target.value))}
+            hint="Tự xóa nhật ký Discord, lịch sử phát và thống kê cũ hơn. 0 = giữ mãi. Nhật ký quản trị giữ tối thiểu 180 ngày."
+            required
+          />
           <div className="settings-heading full">
             <h3>Trạng thái khi không phát nhạc</h3>
             <p>Bot tự thay đổi theo khung giờ GMT+7.</p>
@@ -185,8 +204,10 @@ function SystemForm({ config }: { config: SystemConfig }) {
           ))}
         </div>
         <div className="form-actions">
-          <span className="small muted spacer">Thay đổi được áp dụng tự động.</span>
-          <Button loading={busy} type="submit">
+          <span className="small muted spacer">
+            {dirty ? 'Có thay đổi chưa lưu.' : 'Cấu hình đã lưu.'}
+          </span>
+          <Button loading={busy} disabled={!dirty} type="submit">
             <Icon name="check" size={15} />
             Lưu thay đổi
           </Button>
@@ -196,8 +217,9 @@ function SystemForm({ config }: { config: SystemConfig }) {
   );
 }
 function Policies({ data }: { data: SettingsData }) {
+  const [group, setGroup] = useState(0);
   const [value, setValue] = useState<Record<string, string>>(
-      Object.fromEntries(data.policies.map((p) => [p.commandName, p.accessLevel]))
+      Object.fromEntries(data.policies.map((p) => [p.commandName, p.accessLevel])),
     ),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -223,9 +245,17 @@ function Policies({ data }: { data: SettingsData }) {
         <p>Giới hạn từng lệnh cho owner hoặc cho phép mọi thành viên sử dụng.</p>
       </div>
       <Panel>
+        <div className="policy-group">
+          <Select
+            ariaLabel="Nhóm lệnh"
+            value={String(group)}
+            onChange={(v) => setGroup(+v)}
+            options={categories.map((label, i) => ({ value: String(i), label }))}
+          />
+        </div>
         <form onSubmit={submit} id="policies-form">
           {error && <ErrorNotice message={error} />}
-          <div className="table-wrap">
+          <div className="table-wrap policy-table">
             <table>
               <thead>
                 <tr>
@@ -234,24 +264,26 @@ function Policies({ data }: { data: SettingsData }) {
                 </tr>
               </thead>
               <tbody>
-                {data.commands.map((name) => (
-                  <tr key={name}>
-                    <td className="mono">/{name}</td>
-                    <td>
-                      <div className="policy-select">
-                        <Select
-                          ariaLabel={'Quyền lệnh ' + name}
-                          value={value[name] || 'EVERYONE'}
-                          onChange={(level) => setValue((v) => ({ ...v, [name]: level }))}
-                          options={[
-                            { value: 'EVERYONE', label: 'Mọi thành viên' },
-                            { value: 'OWNER', label: 'Chỉ owner' },
-                          ]}
-                        />
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {data.commands
+                  .filter((name) => !group || commands.some(([n, g]) => n === name && group === g))
+                  .map((name) => (
+                    <tr key={name}>
+                      <td className="mono">/{name}</td>
+                      <td>
+                        <div className="policy-select">
+                          <Select
+                            ariaLabel={'Quyền lệnh ' + name}
+                            value={value[name] || 'EVERYONE'}
+                            onChange={(level) => setValue((v) => ({ ...v, [name]: level }))}
+                            options={[
+                              { value: 'EVERYONE', label: 'Mọi thành viên' },
+                              { value: 'OWNER', label: 'Chỉ owner' },
+                            ]}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
@@ -269,6 +301,13 @@ function Policies({ data }: { data: SettingsData }) {
   );
 }
 function Schedules({ schedules, guilds }: { schedules: Schedule[]; guilds: Guild[] }) {
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (params.has('new') && guilds.length) {
+      create();
+      setParams({ tab: 'schedules' }, { replace: true });
+    }
+  }, [params, guilds, setParams]);
   const [editing, setEditing] = useState<Schedule | null>(null),
     [deleting, setDeleting] = useState<Schedule | null>(null),
     [busy, setBusy] = useState(false),
@@ -317,7 +356,7 @@ function Schedules({ schedules, guilds }: { schedules: Schedule[]; guilds: Guild
       </div>
       <Panel>
         {schedules.length ? (
-          <div className="table-wrap">
+          <div className="table-wrap responsive-table">
             <table>
               <thead>
                 <tr>
@@ -331,20 +370,22 @@ function Schedules({ schedules, guilds }: { schedules: Schedule[]; guilds: Guild
               <tbody>
                 {schedules.map((s) => (
                   <tr key={s.id}>
-                    <td>
+                    <td className="primary-cell">
                       <strong>{s.name}</strong>
                       <div className="small muted mono">{s.channelId}</div>
                     </td>
-                    <td>
+                    <td data-label="Tần suất">
                       {{ DAILY: 'Hàng ngày', WEEKLY: 'Hàng tuần', ONCE: 'Một lần' }[s.frequency]}
                     </td>
-                    <td className="time">{date(s.nextRunAt)}</td>
-                    <td>
+                    <td className="time" data-label="Lần tiếp theo">
+                      {date(s.nextRunAt)}
+                    </td>
+                    <td data-label="Trạng thái">
                       <Badge ok={s.enabled} neutral={!s.enabled}>
                         {s.enabled ? 'Đang bật' : 'Đã tắt'}
                       </Badge>
                     </td>
-                    <td>
+                    <td className="action-cell">
                       <div className="row">
                         <button
                           className="icon-btn"
@@ -461,7 +502,7 @@ function ScheduleForm({
       await save(
         initial.id ? '/schedules/' + initial.id : '/schedules',
         payload,
-        initial.id ? 'PUT' : 'POST'
+        initial.id ? 'PUT' : 'POST',
       );
       changed();
       notify('Đã lưu lịch gửi.');
@@ -520,6 +561,12 @@ function ScheduleForm({
             maxLength={2000}
             required
           />
+          {value.message && (
+            <details className="message-preview">
+              <summary>Xem trước tin nhắn</summary>
+              <p>{value.message}</p>
+            </details>
+          )}
         </div>
         <div className="form-group full">
           <label id="schedule-frequency-label">Tần suất</label>
@@ -581,7 +628,7 @@ function ScheduleForm({
               onChange={(e) =>
                 update(
                   'runAt',
-                  e.target.value ? new Date(e.target.value + ':00+07:00').toISOString() : null
+                  e.target.value ? new Date(e.target.value + ':00+07:00').toISOString() : null,
                 )
               }
               required

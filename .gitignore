@@ -2,6 +2,7 @@
 .env.*
 !.env.example
 runtime/
+/target/
 release/
 coverage/
 discord-control

@@ -12,7 +12,19 @@ import (
 	"time"
 )
 
-var commandNames = []string{"help", "ping", "play", "search", "pause", "resume", "skip", "join", "summon", "leave", "queue", "volume"}
+var commandNames = []string{"help", "ping", "play", "search", "pause", "resume", "skip", "join", "summon", "leave", "queue", "volume", "stop", "clear", "loop", "shuffle", "nowplaying", "seek", "remove", "move"}
+
+// playerCommands require the caller to share the bot's voice channel.
+var playerCommands = []string{"pause", "resume", "skip", "volume", "leave", "stop", "clear", "loop", "shuffle", "seek", "remove", "move"}
+
+var commandHelp = [][2]string{
+	{"play", "Phát bài, playlist hoặc từ khóa"}, {"search", "Tìm và chọn bài trên YouTube"}, {"nowplaying", "Bài đang phát và tiến độ"},
+	{"queue", "Xem hàng chờ"}, {"pause", "Tạm dừng"}, {"resume", "Tiếp tục hoặc phát lại hàng chờ đã dừng"},
+	{"skip", "Bỏ qua bài (hoặc vị trí trong hàng chờ)"}, {"seek", "Tua tới thời điểm, ví dụ 1:30"}, {"loop", "Lặp: tắt / bài hiện tại / hàng chờ"},
+	{"shuffle", "Trộn hàng chờ"}, {"remove", "Xóa bài theo vị trí"}, {"move", "Đổi vị trí bài trong hàng chờ"},
+	{"clear", "Xóa hàng chờ, giữ bài đang phát"}, {"stop", "Dừng phát và xóa hàng chờ, bot ở lại voice"}, {"volume", "Chỉnh âm lượng 0–200%"},
+	{"join", "Vào voice channel"}, {"summon", "Gọi bot vào voice channel"}, {"leave", "Rời voice và xóa hàng chờ"}, {"ping", "Kiểm tra trạng thái bot"}, {"help", "Danh sách lệnh"},
+}
 
 type searchResult struct {
 	User, Guild, Channel string
@@ -29,11 +41,12 @@ type Bot struct {
 	mu          sync.Mutex
 	tag, userID string
 	searches    map[string]searchResult
+	presenceNow chan struct{}
 }
 
 func NewBot(a *App) *Bot {
 	ctx, cancel := context.WithCancel(a.ctx)
-	b := &Bot{app: a, ctx: ctx, cancel: cancel, searches: map[string]searchResult{}}
+	b := &Bot{app: a, ctx: ctx, cancel: cancel, searches: map[string]searchResult{}, presenceNow: make(chan struct{}, 1)}
 	b.music = NewMusic(b)
 	return b
 }
@@ -103,8 +116,18 @@ func (b *Bot) upsertGuild(g *discordgo.Guild) {
 	}
 }
 func (b *Bot) send(channel, content string) error {
+	if b.session == nil || channel == "" {
+		return nil
+	}
 	_, e := b.session.ChannelMessageSendComplex(channel, &discordgo.MessageSend{Content: content, AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}})
 	return e
+}
+func logMirrorPayload(content string) *discordgo.MessageSend {
+	return &discordgo.MessageSend{Embeds: []*discordgo.MessageEmbed{{Description: content}}, AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}}
+}
+func (b *Bot) sendLog(channel, content string) error {
+	_, err := b.session.ChannelMessageSendComplex(channel, logMirrorPayload(content))
+	return err
 }
 func (b *Bot) guildName(id string) string {
 	g, e := b.session.State.Guild(id)
@@ -116,6 +139,7 @@ func (b *Bot) guildName(id string) string {
 func (b *Bot) channelLog(ch *discordgo.Channel, action, message string) {
 	if ch.GuildID != "" && b.app.guildEnabled(b.ctx, ch.GuildID) {
 		actor := ""
+		mirror := message
 		actionType := map[string]int{"CHANNEL_CREATE": 10, "CHANNEL_UPDATE": 11, "CHANNEL_DELETE": 12}[action]
 		if entries, err := b.session.GuildAuditLog(ch.GuildID, "", "", actionType, 5); err == nil {
 			for _, entry := range entries.AuditLogEntries {
@@ -123,11 +147,12 @@ func (b *Bot) channelLog(ch *discordgo.Channel, action, message string) {
 				if err == nil && entry.TargetID == ch.ID && time.Since(when) < 20*time.Second {
 					actor = entry.UserID
 					message += " · thực hiện bởi " + b.userLabel(ch.GuildID, actor, nil)
+					mirror += " · thực hiện bởi " + discordUserMention(actor)
 					break
 				}
 			}
 		}
-		b.app.guildLog(b.ctx, ch.GuildID, b.guildName(ch.GuildID), action, message, ch.ID, actor, ch.ID)
+		b.app.guildLog(b.ctx, ch.GuildID, b.guildName(ch.GuildID), action, message, mirror, ch.ID, actor, ch.ID)
 	}
 }
 func (b *Bot) voiceLog(v *discordgo.VoiceStateUpdate) {
@@ -142,12 +167,14 @@ func (b *Bot) voiceLog(v *discordgo.VoiceStateUpdate) {
 		return
 	}
 	user := b.userLabel(v.GuildID, v.UserID, v.Member)
-	action, message := voiceLogMessage(user, old, v.ChannelID, b.channelLabel(old), b.channelLabel(v.ChannelID))
+	oldName, newName := b.channelLabel(old), b.channelLabel(v.ChannelID)
+	action, message := voiceLogMessage(user, old, v.ChannelID, oldName, newName)
+	_, mirror := voiceLogMessage(discordUserMention(v.UserID), old, v.ChannelID, oldName, newName)
 	channel := v.ChannelID
 	if channel == "" {
 		channel = old
 	}
-	b.app.guildLog(b.ctx, v.GuildID, b.guildName(v.GuildID), action, message, channel, v.UserID, channel)
+	b.app.guildLog(b.ctx, v.GuildID, b.guildName(v.GuildID), action, message, mirror, channel, v.UserID, channel)
 }
 func commands() []*discordgo.ApplicationCommand {
 	s := discordgo.ApplicationCommandOptionString
@@ -166,6 +193,14 @@ func commands() []*discordgo.ApplicationCommand {
 		{Name: "summon", Description: "Gọi bot vào voice channel", Options: []*discordgo.ApplicationCommandOption{{Type: ch, Name: "channel", Description: "Voice channel đích", ChannelTypes: []discordgo.ChannelType{discordgo.ChannelTypeGuildVoice, discordgo.ChannelTypeGuildStageVoice}}}},
 		{Name: "leave", Description: "Rời voice và xóa hàng chờ"}, {Name: "queue", Description: "Hiển thị hàng chờ"},
 		{Name: "volume", Description: "Chỉnh âm lượng", Options: []*discordgo.ApplicationCommandOption{{Type: i, Name: "value", Description: "Âm lượng 0–200%", Required: true, MinValue: &zero, MaxValue: 200}}},
+		{Name: "stop", Description: "Dừng phát và xóa hàng chờ, bot ở lại voice"},
+		{Name: "clear", Description: "Xóa hàng chờ, giữ bài đang phát"},
+		{Name: "loop", Description: "Chế độ lặp", Options: []*discordgo.ApplicationCommandOption{{Type: s, Name: "mode", Description: "Chế độ lặp", Required: true, Choices: []*discordgo.ApplicationCommandOptionChoice{{Name: "Tắt", Value: "off"}, {Name: "Bài hiện tại", Value: "track"}, {Name: "Hàng chờ", Value: "queue"}}}}},
+		{Name: "shuffle", Description: "Trộn hàng chờ"},
+		{Name: "nowplaying", Description: "Bài đang phát và tiến độ"},
+		{Name: "seek", Description: "Tua tới thời điểm", Options: []*discordgo.ApplicationCommandOption{{Type: s, Name: "time", Description: "Ví dụ 1:30 hoặc 90", Required: true}}},
+		{Name: "remove", Description: "Xóa bài khỏi hàng chờ", Options: []*discordgo.ApplicationCommandOption{{Type: i, Name: "position", Description: "Vị trí trong hàng chờ", Required: true, MinValue: &min}}},
+		{Name: "move", Description: "Đổi vị trí bài trong hàng chờ", Options: []*discordgo.ApplicationCommandOption{{Type: i, Name: "from", Description: "Vị trí hiện tại", Required: true, MinValue: &min}, {Type: i, Name: "to", Description: "Vị trí mới", Required: true, MinValue: &min}}},
 	}
 }
 func (b *Bot) register() {
@@ -173,7 +208,7 @@ func (b *Bot) register() {
 	if e != nil {
 		b.app.record("error", "Register commands: "+e.Error())
 	} else {
-		b.app.record("info", "Registered all 12 slash commands")
+		b.app.record("info", fmt.Sprintf("Registered all %d slash commands", len(commandNames)))
 	}
 	for _, name := range commandNames {
 		_, e = b.app.db.Exec(b.ctx, `INSERT INTO "CommandPolicy" ("commandName","createdAt","updatedAt") VALUES ($1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING`, name)
@@ -228,6 +263,9 @@ func (b *Bot) interaction(i *discordgo.InteractionCreate) {
 	data := i.ApplicationCommandData()
 	name := data.Name
 	if i.GuildID == "" || !b.allowed(i.GuildID, name, u.ID) {
+		if i.GuildID != "" {
+			b.app.recordUsage(i.GuildID, name, u.ID, userTag(u), false)
+		}
 		b.session.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseChannelMessageWithSource, Data: &discordgo.InteractionResponseData{Content: "Bot đang tắt tại guild này hoặc bạn không có quyền dùng lệnh.", Flags: discordgo.MessageFlagsEphemeral}})
 		return
 	}
@@ -245,15 +283,22 @@ func (b *Bot) interaction(i *discordgo.InteractionCreate) {
 	} else if v, e := b.session.State.VoiceState(i.GuildID, u.ID); e == nil {
 		voice = v.ChannelID
 	}
-	if contains([]string{"pause", "resume", "skip", "volume", "leave"}, name) && !b.sameVoice(i.GuildID, u.ID) {
-		b.reply(i, "Bạn cần ở cùng voice channel với bot để điều khiển player.")
-		return
-	}
 	var message string
 	var err error
+	defer func() { b.app.recordUsage(i.GuildID, name, u.ID, userTag(u), err == nil) }()
+	if contains(playerCommands, name) && !b.sameVoice(i.GuildID, u.ID) && !(name == "resume" && b.music.canResumeFrom(i.GuildID, voice)) {
+		err = musicUserError("Bạn cần ở cùng voice channel với bot để điều khiển player.")
+		b.reply(i, string(err.(musicUserError)))
+		return
+	}
 	switch name {
 	case "help":
-		message = "**Lệnh bot**\n/" + strings.Join(commandNames, " · /")
+		var out strings.Builder
+		out.WriteString("**Lệnh bot**\n")
+		for _, h := range commandHelp {
+			out.WriteString("`/" + h[0] + "` " + h[1] + "\n")
+		}
+		message = out.String()
 	case "ping":
 		message = fmt.Sprintf("Bot online · Gateway %d ms · Lavalink %t", b.session.HeartbeatLatency().Milliseconds(), b.music.connected.Load())
 	case "play":
@@ -265,9 +310,13 @@ func (b *Bot) interaction(i *discordgo.InteractionCreate) {
 		var title string
 		tracks, title, err = b.music.Load(opts["query"].StringValue())
 		if err == nil {
-			err = b.music.Enqueue(i.GuildID, voice, i.ChannelID, u.ID, tracks)
+			var added int
+			added, err = b.music.Enqueue(i.GuildID, voice, i.ChannelID, u.ID, userTag(u), tracks)
 			if err == nil {
-				message = fmt.Sprintf("Đã thêm **%s** · %d bài.", title, len(tracks))
+				message = fmt.Sprintf("Đã thêm **%s** · %d bài.", title, added)
+				if added < len(tracks) {
+					message += fmt.Sprintf(" (%d bài vượt giới hạn hàng chờ/playlist đã bị bỏ qua)", len(tracks)-added)
+				}
 			}
 		}
 	case "search":
@@ -306,9 +355,50 @@ func (b *Bot) interaction(i *discordgo.InteractionCreate) {
 	case "leave":
 		err = b.music.Leave(i.GuildID)
 		message = "Đã rời voice và xóa hàng chờ."
-	case "pause", "resume":
-		err = b.music.Pause(i.GuildID, name == "pause")
-		message = map[bool]string{true: "Đã tạm dừng.", false: "Đã tiếp tục phát."}[name == "pause"]
+	case "pause":
+		err = b.music.Pause(i.GuildID, true)
+		message = "Đã tạm dừng."
+	case "resume":
+		err = b.music.Resume(i.GuildID, voice, i.ChannelID)
+		message = "Đã tiếp tục phát."
+	case "stop":
+		err = b.music.Stop(i.GuildID)
+		message = "Đã dừng phát và xóa hàng chờ. Bot vẫn ở trong voice."
+	case "clear":
+		var n int
+		n, err = b.music.Clear(i.GuildID)
+		message = fmt.Sprintf("Đã xóa %d bài khỏi hàng chờ.", n)
+	case "loop":
+		mode := "off"
+		if opts["mode"] != nil {
+			mode = opts["mode"].StringValue()
+		}
+		err = b.music.SetLoop(i.GuildID, mode)
+		message = "Chế độ lặp: " + loopLabel(mode) + "."
+	case "shuffle":
+		var n int
+		n, err = b.music.Shuffle(i.GuildID)
+		message = fmt.Sprintf("Đã trộn %d bài trong hàng chờ.", n)
+	case "nowplaying":
+		message = b.music.NowPlaying(i.GuildID)
+	case "seek":
+		var position int64
+		if opts["time"] == nil {
+			err = musicUserError("Thiếu thời điểm.")
+			break
+		}
+		if position, err = parseTimestamp(opts["time"].StringValue()); err == nil {
+			err = b.music.Seek(i.GuildID, position)
+			message = "Đã tua tới " + clock(position) + "."
+		}
+	case "remove":
+		var t Track
+		t, err = b.music.Remove(i.GuildID, int(opts["position"].IntValue()))
+		message = "Đã xóa **" + truncate(t.Info.Title, 150) + "** khỏi hàng chờ."
+	case "move":
+		var t Track
+		t, err = b.music.Move(i.GuildID, int(opts["from"].IntValue()), int(opts["to"].IntValue()))
+		message = fmt.Sprintf("Đã chuyển **%s** tới vị trí %d.", truncate(t.Info.Title, 150), opts["to"].IntValue())
 	case "volume":
 		if opts["value"] == nil {
 			err = fmt.Errorf("Thiếu âm lượng.")
@@ -327,7 +417,10 @@ func (b *Bot) interaction(i *discordgo.InteractionCreate) {
 			all = opts["all"].BoolValue()
 		}
 		err = b.music.Skip(i.GuildID, pos, all)
-		message = "Đã cập nhật hàng chờ."
+		message = map[bool]string{true: "Đã xóa toàn bộ hàng chờ.", false: "Đã bỏ qua."}[all]
+		if pos > 0 && !all {
+			message = fmt.Sprintf("Đã xóa bài ở vị trí %d.", pos)
+		}
 	case "queue":
 		b.queueReply(i, 0, false)
 		return
@@ -375,8 +468,10 @@ func (b *Bot) component(i *discordgo.InteractionCreate, u *discordgo.User) {
 		}
 		var err error
 		switch name {
-		case "pause", "resume":
-			err = b.music.Pause(i.GuildID, name == "pause")
+		case "pause":
+			err = b.music.Pause(i.GuildID, true)
+		case "resume":
+			err = b.music.Resume(i.GuildID, "", i.ChannelID)
 		case "skip":
 			err = b.music.Skip(i.GuildID, 0, false)
 		case "leave":
@@ -417,7 +512,7 @@ func (b *Bot) component(i *discordgo.InteractionCreate, u *discordgo.User) {
 		b.reply(i, "Bạn cần vào voice channel.")
 		return
 	}
-	if e = b.music.Enqueue(i.GuildID, v.ChannelID, i.ChannelID, u.ID, []Track{result.Tracks[index]}); e != nil {
+	if _, e = b.music.Enqueue(i.GuildID, v.ChannelID, i.ChannelID, u.ID, userTag(u), []Track{result.Tracks[index]}); e != nil {
 		b.app.record("error", "Search selection: "+e.Error())
 		b.reply(i, musicErrorMessage(e))
 		return
@@ -456,38 +551,57 @@ func truncate(s string, n int) string {
 func (b *Bot) presence() {
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
+	var last time.Time
 	for {
 		select {
 		case <-b.ctx.Done():
 			return
 		case <-tick.C:
-			if !b.ready.Load() {
-				continue
-			}
-			sys, e := b.app.system(b.ctx)
-			if e != nil {
-				continue
-			}
-			hour := time.Now().In(gmt7).Hour()
-			key := "idleNightText"
-			if hour >= 5 && hour < 11 {
-				key = "idleMorningText"
-			} else if hour >= 11 && hour < 17 {
-				key = "idleNoonText"
-			} else if hour >= 17 && hour < 22 {
-				key = "idleEveningText"
-			}
-			text := str(sys[key])
-			kind := discordgo.ActivityTypeWatching
-			if title := b.music.PlayingTitle(); title != "" {
-				text = title
-				kind = discordgo.ActivityTypeListening
-			}
-			e = b.session.UpdateStatusComplex(discordgo.UpdateStatusData{Status: "online", Activities: []*discordgo.Activity{{Name: truncate(text, 120), Type: kind}}})
-			if e != nil {
-				b.app.record("warn", "Presence: "+e.Error())
+		case <-b.presenceNow:
+			// Discord rate-limits presence updates; coalesce rapid track changes.
+			if wait := 5*time.Second - time.Since(last); wait > 0 {
+				select {
+				case <-b.ctx.Done():
+					return
+				case <-time.After(wait):
+				}
 			}
 		}
+		if !b.ready.Load() {
+			continue
+		}
+		sys, e := b.app.system(b.ctx)
+		if e != nil {
+			continue
+		}
+		hour := time.Now().In(gmt7).Hour()
+		key := "idleNightText"
+		if hour >= 5 && hour < 11 {
+			key = "idleMorningText"
+		} else if hour >= 11 && hour < 17 {
+			key = "idleNoonText"
+		} else if hour >= 17 && hour < 22 {
+			key = "idleEveningText"
+		}
+		text := str(sys[key])
+		kind := discordgo.ActivityTypeWatching
+		if title := b.music.PlayingTitle(); title != "" {
+			text = title
+			kind = discordgo.ActivityTypeListening
+		}
+		last = time.Now()
+		e = b.session.UpdateStatusComplex(discordgo.UpdateStatusData{Status: "online", Activities: []*discordgo.Activity{{Name: truncate(text, 120), Type: kind}}})
+		if e != nil {
+			b.app.record("warn", "Presence: "+e.Error())
+		}
+	}
+}
+
+// kickPresence refreshes the Discord activity without waiting for the next tick.
+func (b *Bot) kickPresence() {
+	select {
+	case b.presenceNow <- struct{}{}:
+	default:
 	}
 }
 

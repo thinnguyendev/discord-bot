@@ -123,6 +123,7 @@ func Run(assets fs.FS) error {
 	if err = a.bootstrap(ctx); err != nil {
 		return err
 	}
+	go a.maintenance(ctx)
 	if c.Mode != "web" {
 		a.bot = NewBot(a)
 		if err = a.bot.Start(ctx); err != nil {
@@ -147,6 +148,9 @@ func Run(assets fs.FS) error {
 	}
 	return nil
 }
+
+var additiveMigrations = []string{"migrations/20261102000000_youtube_oauth.sql", "migrations/20261120000000_music_admin_features.sql"}
+
 func migrate(ctx context.Context, db *pgxpool.Pool, files fs.FS) error {
 	var exists bool
 	if e := db.QueryRow(ctx, `SELECT to_regclass('public."AdminUser"') IS NOT NULL`).Scan(&exists); e != nil {
@@ -155,12 +159,16 @@ func migrate(ctx context.Context, db *pgxpool.Pool, files fs.FS) error {
 	if exists {
 		// Existing Node/Go installations already have the initial schema.
 		// Later additive migrations must be explicitly idempotent.
-		b, err := fs.ReadFile(files, "migrations/20261102000000_youtube_oauth.sql")
-		if err != nil {
-			return err
+		for _, name := range additiveMigrations {
+			b, err := fs.ReadFile(files, name)
+			if err != nil {
+				return err
+			}
+			if _, err = db.Exec(ctx, string(b)); err != nil {
+				return fmt.Errorf("migration %s: %w", name, err)
+			}
 		}
-		_, err = db.Exec(ctx, string(b))
-		return err
+		return nil
 	}
 	names, e := fs.Glob(files, "migrations/*.sql")
 	if e != nil {
@@ -218,7 +226,7 @@ func (a *App) guildEnabled(ctx context.Context, id string) bool {
 	e := a.db.QueryRow(ctx, `SELECT "botEnabled" FROM "GuildConfig" WHERE "guildId"=$1`, id).Scan(&enabled)
 	return e == nil && enabled
 }
-func (a *App) guildLog(ctx context.Context, gid, name, action, message, channel, user, target string) {
+func (a *App) guildLog(ctx context.Context, gid, name, action, message, mirror, channel, user, target string) {
 	_, e := a.db.Exec(ctx, `INSERT INTO "LogRecord" (id,"guildId","guildName","action",message,"channelId","userId","targetId","createdAt") VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),NULLIF($8,''),CURRENT_TIMESTAMP)`, uid(), gid, name, action, message, channel, user, target)
 	if e != nil {
 		a.record("error", "Guild log: "+e.Error())
@@ -228,7 +236,9 @@ func (a *App) guildLog(ctx context.Context, gid, name, action, message, channel,
 		var dest *string
 		a.db.QueryRow(ctx, `SELECT "logChannelId" FROM "GuildConfig" WHERE "guildId"=$1`, gid).Scan(&dest)
 		if dest != nil && *dest != "" {
-			a.bot.send(*dest, message)
+			if err := a.bot.sendLog(*dest, mirror); err != nil {
+				a.record("error", "Discord log mirror: "+err.Error())
+			}
 		}
 	}
 }
@@ -243,7 +253,7 @@ func ownerIDs(v string) []string {
 }
 
 func normalizeTimestamps(row map[string]any) {
-	for _, key := range []string{"createdAt", "updatedAt", "lastLoginAt", "runAt", "nextRunAt", "lastSentAt"} {
+	for _, key := range []string{"createdAt", "updatedAt", "lastLoginAt", "runAt", "nextRunAt", "lastSentAt", "startedAt", "endedAt"} {
 		if value, ok := row[key].(string); ok {
 			if t, err := time.Parse("2006-01-02T15:04:05.999999999", value); err == nil {
 				row[key] = t.UTC().Format(time.RFC3339Nano)

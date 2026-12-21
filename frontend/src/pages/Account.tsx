@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Button, Input, Panel, ErrorNotice, Icon } from '../components/UI';
+import { Button, Input, Panel, ErrorNotice, Icon, ThemePicker } from '../components/UI';
 import { save, errorMessage } from '../services/api';
 import { useAuth, useUI } from '../stores/ui';
 
@@ -41,74 +41,81 @@ export function Account() {
   }
 
   return (
-    <Panel
-      title="Tài khoản quản trị"
-      description="Thông tin đăng nhập và bảo mật tài khoản của bạn"
-      extra={<Icon name="shield" />}
-    >
-      <form className="panel-body" onSubmit={submit}>
-        <Input
-          label="Tên đăng nhập"
-          name="username"
-          value={username || ''}
-          autoComplete="username"
-          readOnly
-        />
-        <div className="settings-heading">
-          <h3>Đổi mật khẩu</h3>
-          <p>Sau khi đổi mật khẩu, các phiên đăng nhập khác sẽ được đăng xuất.</p>
+    <div className="stack">
+      <Panel title="Giao diện">
+        <div className="panel-body">
+          <ThemePicker />
         </div>
-        {error && <ErrorNotice message={error} />}
-        {saved && (
-          <div className="notice" role="status">
-            <Icon name="check" />
-            Đã đổi mật khẩu thành công. Bạn vẫn đang đăng nhập trên thiết bị này.
+      </Panel>
+      <Panel
+        title="Tài khoản quản trị"
+        description="Thông tin đăng nhập và bảo mật tài khoản của bạn"
+        extra={<Icon name="shield" />}
+      >
+        <form className="panel-body" onSubmit={submit}>
+          <Input
+            label="Tên đăng nhập"
+            name="username"
+            value={username || ''}
+            autoComplete="username"
+            readOnly
+          />
+          <div className="settings-heading">
+            <h3>Đổi mật khẩu</h3>
+            <p>Sau khi đổi mật khẩu, các phiên đăng nhập khác sẽ được đăng xuất.</p>
           </div>
-        )}
-        <Input
-          label="Mật khẩu hiện tại"
-          name="currentPassword"
-          type="password"
-          autoComplete="current-password"
-          value={currentPassword}
-          onChange={(event) => setCurrentPassword(event.target.value)}
-          disabled={busy}
-          required
-        />
-        <div className="form-grid">
+          {error && <ErrorNotice message={error} />}
+          {saved && (
+            <div className="notice" role="status">
+              <Icon name="check" />
+              Đã đổi mật khẩu thành công. Bạn vẫn đang đăng nhập trên thiết bị này.
+            </div>
+          )}
           <Input
-            label="Mật khẩu mới"
-            name="newPassword"
+            label="Mật khẩu hiện tại"
+            name="currentPassword"
             type="password"
-            autoComplete="new-password"
-            value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-            hint="Ít nhất 8 ký tự và khác mật khẩu hiện tại."
-            minLength={8}
-            maxLength={72}
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(event) => setCurrentPassword(event.target.value)}
             disabled={busy}
             required
           />
-          <Input
-            label="Xác nhận mật khẩu mới"
-            name="confirmPassword"
-            type="password"
-            autoComplete="new-password"
-            value={confirmPassword}
-            onChange={(event) => setConfirmPassword(event.target.value)}
-            minLength={8}
-            maxLength={72}
-            disabled={busy}
-            required
-          />
-        </div>
-        <div className="form-actions">
-          <Button type="submit" loading={busy}>
-            <Icon name="shield" size={15} />
-            Đổi mật khẩu
-          </Button>
-        </div>
-      </form>
-    </Panel>
+          <div className="form-grid">
+            <Input
+              label="Mật khẩu mới"
+              name="newPassword"
+              type="password"
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              hint="Ít nhất 8 ký tự và khác mật khẩu hiện tại."
+              minLength={8}
+              maxLength={72}
+              disabled={busy}
+              required
+            />
+            <Input
+              label="Xác nhận mật khẩu mới"
+              name="confirmPassword"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              minLength={8}
+              maxLength={72}
+              disabled={busy}
+              required
+            />
+          </div>
+          <div className="form-actions">
+            <Button type="submit" loading={busy}>
+              <Icon name="shield" size={15} />
+              Đổi mật khẩu
+            </Button>
+          </div>
+        </form>
+      </Panel>
+    </div>
   );
 }
