@@ -1,0 +1,12 @@
+# Use after compose.yml with Docker Compose 2.24.4+.
+services:
+  lavalink-init:
+    profiles: [java]
+  youtube-cipher:
+    profiles: [java]
+  lavalink: !override
+    build:
+      context: https://github.com/thinnguyendev/Lavalink-Rust.git#c45121aa8251e8130322574837bbcad6b567a779
+    restart: unless-stopped
+    environment:
+      LAVALINK_SERVER_PASSWORD: ${LAVALINK_PASSWORD:?Set LAVALINK_PASSWORD in .env}
