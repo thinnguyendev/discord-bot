@@ -1,40 +1,61 @@
-# Discord Control — Rust
+# Discord Control
 
-English | [Tiếng Việt](README.vi.md)
+**English** · [Tiếng Việt](README.vi.md) · [Live website](https://bot.thinnguyen.com) · [Command catalog](frontend/src/services/catalog.json)
 
-The default Docker build runs one Rust executable for Axum, the Twilight Discord Gateway, SQLx, scheduling and the Lavalink client. It embeds the existing React 19/TypeScript Pulse UI and SQL migrations. `Dockerfile.go` retains the previous implementation for comparison and rollback. Never run both implementations against the same bot token. The migration is not an instruction to remove third-party bots.
+Discord Control is a self-hosted Rust bot with a React dashboard. Manage a music queue, review permission changes, schedule announcements and run giveaways across Discord servers from one place.
 
-Node.js, Next.js, Prisma, and Redis are not required at runtime. PostgreSQL stores application data, and Lavalink provides audio playback as a separate Java service.
+[![Discord Control homepage with the interactive music player demo](docs/discord-control.jpg)](https://bot.thinnguyen.com)
 
-## Features
+## What you can do
 
-- Admin authentication with bcrypt, HMAC-signed sessions, HttpOnly/SameSite cookies, origin checks, and login rate limiting.
-- Password changes under Settings → Account, with the current password required and other sessions revoked.
-- A dashboard showing Discord and Lavalink status, memory, uptime, and live data.
-- Per-guild bot controls, log mirror channels, and volume from 0–200%.
-- Searchable, paginated audit logs for channel changes and voice joins, leaves, and moves.
-- 39 slash commands, including moderation, announcements, polls, giveaways, member counts, XP and games. The registration and UI share `frontend/src/services/catalog.json`.
-- Gateway audit entries, permission and role changes, voice state changes and message event metadata. Detailed mirroring, reaction logs, welcome messages, voice lobbies and counter updates are opt-in per guild.
-- YouTube playback, playlists, and search through Lavalink, with track selection, player controls, and a paginated queue.
-- A public homepage and YouTube account linking under Settings → YouTube.
-- Per-command access for everyone or the owner; player controls require the user to be in the same voice channel.
-- Presence based on the current track or a GMT+7 schedule.
-- One-time, daily, and weekly messages stored in PostgreSQL, polled every 15 seconds using `FOR UPDATE SKIP LOCKED`, with a five-minute retry after failures.
-- Automatic Lavalink reconnection and session resume; automatic playback stops after three consecutive failures while keeping the remaining queue.
+| Area | In Discord | In the dashboard |
+| --- | --- | --- |
+| Music | `/play`, `/search`, `/queue`, `/seek`, `/loop` | Reorder tracks, adjust volume, browse history and diagnose playback. |
+| Moderation | `/warn`, `/warnings`, `/timeout`, `/kick`, `/ban` | Review actions and reasons, and restrict commands to bot owners. |
+| Community | `/announce`, `/poll`, `/giveaway`, `/members` | Schedule one-time, daily or weekly posts. Configure welcomes, temporary voice rooms and member counters. |
+| Games and XP | `/daily`, `/hunt`, `/rank`, `/top`, `/roll`, `/coin`, `/rps` | Manage command access. Points and XP are separate for each server. |
 
-## Deployment
+The [shared catalog](frontend/src/services/catalog.json) defines **39 slash commands** for both registration and the public website. Moderation also checks Discord permissions and role hierarchy.
 
-Docker and Docker Compose are required. See [deploy/README.md](deploy/README.md) for details.
+### Audit logs
+
+Filter by server, action, actor, target, channel or date range (UTC+7). When Discord supplies an audit entry, the detail view shows its ID, reason and before/after values. Message edits and deletions keep event metadata, not message bodies. The actor may be unknown.
+
+In **Máy chủ**, enable detailed logs to route moderation, members, messages, voice, channels and other server events separately. Each group can inherit the default channel, use a dedicated staff channel or stay in the dashboard only.
+
+## Quick start
+
+Use Docker Compose v2 and a bot application from the [Discord Developer Portal](https://discord.com/developers/applications). Install the bot with the `bot` and `applications.commands` scopes. Grant **View Audit Log** for administrative events, **Connect** and **Speak** for music, and enable **Server Members Intent** for member events and welcomes.
 
 ```sh
+git clone https://github.com/thinnguyendev/discord-bot.git
+cd discord-bot
 cp .env.example .env
-# Fill in .env, including the bootstrap admin credentials for a new database.
-docker compose --env-file .env -f deploy/compose.yml up -d --build
 ```
 
-The panel binds to `127.0.0.1:3817`. Configure an HTTPS reverse proxy to forward requests to this port.
+Edit `.env` before starting. Replace every placeholder in [`.env.example`](.env.example).
 
-New databases are initialized from the SQL files embedded in `migrations/`. Existing databases from the Node version retain their tables, accounts, bcrypt hashes, HMAC sessions, guild settings, command policies, schedules, and logs. Keep `SESSION_SECRET` unchanged to preserve sessions and decrypt the linked YouTube credentials.
+| Setting | What to supply |
+| --- | --- |
+| `DISCORD_TOKEN`, `DISCORD_APPLICATION_ID` | Credentials for the same application. Set `DISCORD_COMMAND_GUILD_ID` to register commands in one test server instead of globally. |
+| `POSTGRES_PASSWORD`, `DATABASE_URL` | Use the same password in both. URL-encode special characters in the connection string. |
+| `SESSION_SECRET`, `LAVALINK_PASSWORD` | Generate separate random values. Keep the session secret stable across upgrades. |
+| `ADMIN_BOOTSTRAP_USERNAME`, `ADMIN_BOOTSTRAP_PASSWORD` | First admin account, used only when the database has no admin. |
+
+```sh
+docker compose --env-file .env -f deploy/compose.yml up -d --build
+curl -fsS http://127.0.0.1:3817/api/healthz
+```
+
+Open [the local dashboard](http://127.0.0.1:3817/dashboard). Use an HTTPS reverse proxy for remote access. See [deployment and backups](deploy/README.md).
+
+> **Before starting:** `APP_MODE=all` and `bot` replace the application's registered commands in the selected scope. Never run two instances with the same bot token. Use `APP_MODE=web` with a separate database to preview the dashboard without connecting to Discord. All modes apply migrations.
+
+## Architecture
+
+[Axum and Tokio](src/main.rs) serve the embedded React 19/TypeScript interface and admin API. [Twilight](src/discord.rs) handles Discord events. [The music client](src/music.rs) controls a separate Lavalink 4 node. SQLx stores settings, queues, schedules and logs in PostgreSQL 16. Node.js and Bun are build tools only; [the Go build](Dockerfile.go) is retained for rollback.
+
+Admin sign-in uses bcrypt, signed sessions, HttpOnly cookies, origin checks and login rate limiting. Back up PostgreSQL and `SESSION_SECRET` securely before upgrading.
 
 ## Development
 

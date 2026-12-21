@@ -1,40 +1,61 @@
-# Discord Control — Rust
+# Discord Control
 
-[English](README.md) | Tiếng Việt
+[English](README.md) · **Tiếng Việt** · [Trang chủ](https://bot.thinnguyen.com) · [Danh sách lệnh](frontend/src/services/catalog.json)
 
-Dockerfile mặc định đóng gói API Axum, Discord Gateway (Twilight), SQLx, lịch gửi và trình điều khiển Lavalink trong một chương trình Rust. Giao diện Pulse vẫn dùng React 19, TypeScript, Vite, Motion, Zustand và `@tnvn/cli-ui`. Chương trình nhúng cả giao diện lẫn migration SQL. Bản Go được giữ riêng trong `Dockerfile.go` để đối chiếu và dự phòng. Không chạy hai bản với cùng token.
+Discord Control là bot Discord viết bằng Rust, có trang quản trị React để bạn tự triển khai. Bạn có thể sắp xếp hàng chờ nhạc, xem ai đã đổi quyền trong máy chủ, hẹn giờ gửi thông báo và tổ chức bốc thăm mà không cần cài thêm bot cho từng việc.
 
-Không cần Node.js, Next.js, Prisma hoặc Redis để chạy. PostgreSQL giữ dữ liệu; Lavalink là dịch vụ phát âm thanh riêng (Java).
+[![Trang chủ Discord Control với trình phát nhạc minh họa](docs/discord-control.jpg)](https://bot.thinnguyen.com)
 
 ## Chức năng
 
-- Admin bcrypt, phiên đăng nhập ký HMAC, cookie HttpOnly/SameSite, kiểm tra origin và giới hạn đăng nhập sai.
-- Cài đặt → Tài khoản: đổi mật khẩu bằng mật khẩu hiện tại, xác nhận mật khẩu mới, thay phiên hiện tại và thu hồi mọi phiên khác.
-- Dashboard trạng thái Discord, Lavalink, bộ nhớ, uptime và dữ liệu thực tế.
-- Bật/tắt bot theo guild, kênh mirror logs, âm lượng 0–200%.
-- Nhật ký Discord theo ID audit, người thực hiện, đối tượng, lý do và giá trị trước/sau nếu có. Có thể tìm bằng ID, tên trường và nội dung thay đổi.
-- 39 lệnh dùng chung danh mục `frontend/src/services/catalog.json`: nhạc, xử lý vi phạm, thông báo, bình chọn, bốc thăm, đếm thành viên, XP và trò chơi.
-- Trong Máy chủ, bật riêng lời chào, phòng thoại tạm, kênh đếm, log cảm xúc và gửi chi tiết vào kênh Discord. Các tùy chọn này mặc định tắt.
-- YouTube/playlist/search qua Lavalink, menu chọn bài, nút điều khiển player, queue phân trang.
-- Trang chủ công khai và luồng liên kết YouTube trong Cài đặt → YouTube.
-- Phân quyền từng command cho mọi người hoặc owner; điều khiển player cần cùng voice channel.
-- Presence theo bài đang phát hoặc khung giờ GMT+7.
-- Lịch gửi một lần/hàng ngày/hàng tuần lưu trong PostgreSQL, polling mỗi 15 giây, khóa hàng `FOR UPDATE SKIP LOCKED`, retry sau 5 phút khi gửi lỗi.
-- Tự kết nối lại Lavalink, session resume; dừng tự chuyển bài sau ba lỗi phát liên tiếp và giữ queue còn lại.
+| Nhóm | Lệnh trên Discord | Trên trang quản trị |
+| --- | --- | --- |
+| Âm nhạc | `/play`, `/search`, `/queue`, `/seek`, `/loop` | Đổi thứ tự bài, chỉnh âm lượng, xem lịch sử và kiểm tra kết nối. |
+| Quản trị | `/warn`, `/warnings`, `/timeout`, `/kick`, `/ban` | Tra cứu lý do xử lý và giới hạn lệnh dành cho chủ bot. |
+| Cộng đồng | `/announce`, `/poll`, `/giveaway`, `/members` | Hẹn giờ gửi một lần, hằng ngày hoặc hằng tuần. Đặt lời chào, phòng thoại tạm và kênh đếm thành viên. |
+| Trò chơi và XP | `/daily`, `/hunt`, `/rank`, `/top`, `/roll`, `/coin`, `/rps` | Phân quyền dùng lệnh. Điểm và XP được tính riêng cho từng máy chủ. |
+
+Bot và trang chủ dùng chung [danh mục 39 lệnh](frontend/src/services/catalog.json). Khi xử lý vi phạm, bot kiểm tra cả quyền Discord lẫn thứ bậc vai trò.
+
+### Tra cứu nhật ký
+
+Ví dụ, để tìm người đã đổi quyền một kênh hôm qua, vào **Nhật ký → Lọc nâng cao**, nhập ID kênh rồi chọn cùng một ngày cho hai mốc thời gian. Bộ lọc dùng giờ Việt Nam (GMT+7). Nếu Discord cung cấp đủ dữ liệu, bạn sẽ thấy người thực hiện, lý do và giá trị trước/sau.
+
+Trong **Máy chủ → Gửi log chi tiết lên Discord → Kênh nhận theo nhóm sự kiện**, bạn có thể tách nhật ký xử lý vi phạm, thành viên, tin nhắn, thoại, kênh và các sự kiện khác. Mỗi nhóm có thể dùng kênh mặc định, gửi vào kênh riêng của quản trị viên hoặc chỉ lưu trên web.
 
 ## Triển khai
 
-Yêu cầu Docker + Docker Compose. Xem `deploy/README.md`.
+Cài Docker Compose v2 và tạo ứng dụng trong [Discord Developer Portal](https://discord.com/developers/applications). Mời bot với hai phạm vi `bot` và `applications.commands`. Cấp **View Audit Log** để xem thay đổi quản trị, **Connect** và **Speak** để phát nhạc. Bật **Server Members Intent** để nhận sự kiện thành viên và gửi lời chào.
 
 ```sh
+git clone https://github.com/thinnguyendev/discord-bot.git
+cd discord-bot
 cp .env.example .env
-# Điền các giá trị trong .env, bao gồm bootstrap admin cho database mới.
-docker compose --env-file .env -f deploy/compose.yml up -d --build
 ```
 
-Panel bind vào `127.0.0.1:3817`. Reverse proxy HTTPS tới cổng này.
+Mở `.env` và thay các giá trị mẫu trong [`.env.example`](.env.example) trước khi chạy.
 
-Database mới được khởi tạo từ SQL nhúng trong `migrations/`. Database đã có từ bản Node dùng nguyên bảng, tài khoản, bcrypt hash, session HMAC, guild settings, command policies, lịch gửi và logs. Giữ nguyên `SESSION_SECRET` để bảo toàn phiên đăng nhập và giải mã thông tin liên kết YouTube.
+| Biến | Cách điền |
+| --- | --- |
+| `DISCORD_TOKEN`, `DISCORD_APPLICATION_ID` | Dùng token và ID của cùng một ứng dụng. Đặt `DISCORD_COMMAND_GUILD_ID` nếu chỉ muốn đăng ký lệnh trong một máy chủ thử nghiệm. |
+| `POSTGRES_PASSWORD`, `DATABASE_URL` | Dùng cùng mật khẩu ở cả hai nơi. Mã hóa các ký tự đặc biệt theo chuẩn URL trong chuỗi kết nối. |
+| `SESSION_SECRET`, `LAVALINK_PASSWORD` | Tạo hai giá trị ngẫu nhiên khác nhau. Giữ nguyên `SESSION_SECRET` khi nâng cấp. |
+| `ADMIN_BOOTSTRAP_USERNAME`, `ADMIN_BOOTSTRAP_PASSWORD` | Tài khoản quản trị đầu tiên. Chỉ dùng khi cơ sở dữ liệu chưa có quản trị viên. |
+
+```sh
+docker compose --env-file .env -f deploy/compose.yml up -d --build
+curl -fsS http://127.0.0.1:3817/api/healthz
+```
+
+Mở [trang quản trị](http://127.0.0.1:3817/dashboard). Nếu cần truy cập từ xa, đặt reverse proxy HTTPS trước cổng này. Xem [hướng dẫn triển khai và sao lưu](deploy/README.md).
+
+> **Trước khi chạy:** `APP_MODE=all` và `bot` sẽ thay danh sách lệnh trong phạm vi đã chọn. Không chạy hai bản với cùng token. Nếu chỉ muốn xem thử giao diện, dùng `APP_MODE=web` với cơ sở dữ liệu riêng. Cả ba chế độ đều tự cập nhật cấu trúc cơ sở dữ liệu khi khởi động.
+
+## Kiến trúc
+
+[Axum và Tokio](src/main.rs) phục vụ API quản trị và giao diện React 19/TypeScript nhúng trong chương trình Rust. [Twilight](src/discord.rs) nhận sự kiện Discord. [Trình điều khiển nhạc](src/music.rs) kết nối tới Lavalink 4 chạy riêng. SQLx lưu cấu hình, hàng chờ, lịch gửi và nhật ký trong PostgreSQL 16. Node.js và Bun chỉ cần khi build. [Bản Go](Dockerfile.go) được giữ để dự phòng.
+
+Trang quản trị dùng bcrypt, phiên đăng nhập có chữ ký, cookie HttpOnly, kiểm tra nguồn yêu cầu và giới hạn số lần đăng nhập sai. Sao lưu PostgreSQL và cất giữ `SESSION_SECRET` an toàn trước khi nâng cấp.
 
 ## Phát triển
 
@@ -52,7 +73,7 @@ cargo build --release --locked
 
 Để chạy cả bài kiểm thử PostgreSQL, tạo database dùng thử `discord_rust_test` tại `127.0.0.1`, đặt `TEST_DATABASE_URL` và hai biến `ADMIN_BOOTSTRAP_*` dùng riêng cho kiểm thử. Chạy `cargo test --locked -- --include-ignored`. Bài kiểm thử tạo dữ liệu, thay đổi cấu hình thử và mô phỏng Discord/Lavalink trên localhost.
 
-`APP_MODE=all|web|bot` điều khiển thành phần được chạy. Các API quản trị yêu cầu đăng nhập; `/api/healthz` chỉ trả trạng thái cơ bản không chứa thông tin guild/voice.
+Các API quản trị yêu cầu đăng nhập. `/api/healthz` chỉ trả trạng thái cơ bản, không chứa thông tin máy chủ hoặc kênh thoại.
 
 ## Lưu ý vận hành
 

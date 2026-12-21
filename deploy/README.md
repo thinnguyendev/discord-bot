@@ -27,4 +27,4 @@ docker compose --env-file .env -f deploy/compose.yml exec -T db pg_dump -U disco
 chmod 600 discord-backup.sql
 ```
 
-Máy chủ bot.thinnguyen.com hiện dùng file compose riêng ở `/www/wwwroot/bot.thinnguyen.com/deployment/compose.yml`, trỏ tới cùng mã nguồn và các volume đang có.
+Để kiểm tra sau khi khởi động, chạy `curl -fsS http://127.0.0.1:3817/api/healthz`. Với `APP_MODE=all`, chờ `runtime` là `rust` và `botReady` là `true`. Kiểm tra kết nối Lavalink riêng trên trang quản trị.
