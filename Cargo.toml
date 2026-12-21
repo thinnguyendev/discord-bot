@@ -2,6 +2,7 @@
 name = "discord-control"
 version = "3.0.0"
 edition = "2024"
+license-file = "LICENSE"
 
 [dependencies]
 anyhow = "1"

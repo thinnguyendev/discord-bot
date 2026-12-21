@@ -1,5 +1,7 @@
 # Discord Control
 
+[![Giấy phép: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 [English](README.md) · **Tiếng Việt** · [Trang chủ](https://bot.thinnguyen.com) · [Danh sách lệnh](frontend/src/services/catalog.json)
 
 Discord Control là bot Discord viết bằng Rust, có trang quản trị React để bạn tự triển khai. Bạn có thể sắp xếp hàng chờ nhạc, xem ai đã đổi quyền trong máy chủ, hẹn giờ gửi thông báo và tổ chức bốc thăm mà không cần cài thêm bot cho từng việc.
@@ -87,3 +89,9 @@ Các API quản trị yêu cầu đăng nhập. `/api/healthz` chỉ trả trạ
 - Lavalink phải bật client `TV` của youtube-source và đặt `logging.request.enabled: false` để tránh ghi refresh token vào log. Token được mã hóa trong PostgreSQL; bảo vệ `SESSION_SECRET` và bản sao lưu database.
 - Compose chạy yt-cipher nội bộ để giải mã liên kết âm thanh YouTube. Cấu hình đang ghim bản snapshot youtube-source chứa bản vá client TV và phiên bản image yt-cipher đã kiểm thử; cần theo dõi cập nhật upstream khi YouTube thay đổi.
 - Lịch gửi sử dụng PostgreSQL nên không cần Upstash. Việc gửi tin nhắn ra Discord và ghi trạng thái DB không thể là một transaction nguyên tử; nếu tiến trình chết sau khi Discord nhận tin nhưng trước khi commit, có thể gửi lặp. Khóa hàng ngăn hai worker gửi đồng thời trong điều kiện bình thường.
+
+## Giấy phép và thương hiệu
+
+Bản quyền © 2026 Nguyen Dinh Thin. Phần do dự án tự phát triển áp dụng [MIT + NO CLAUDE (MITNC-1.0)](LICENSE) theo mẫu của [the-shop/mitnc](https://github.com/the-shop/mitnc). Đây là giấy phép **công khai mã nguồn có điều kiện**, khác với MIT tiêu chuẩn. Mục 2 không cấp quyền cho Anthropic, PBC và các bên thuộc diện loại trừ nêu trong mục đó. Các thành phần của bên thứ ba vẫn giữ giấy phép riêng.
+
+Discord Control là dự án độc lập, không trực thuộc, không được tài trợ, chứng thực hay hỗ trợ chính thức bởi Discord Inc., Google LLC hoặc các chủ sở hữu thương hiệu khác được nhắc đến. Mọi nhãn hiệu thuộc về chủ sở hữu tương ứng. Xem [thông báo về thương hiệu và bản quyền bên thứ ba](NOTICE.md#tiếng-việt).

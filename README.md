@@ -1,5 +1,7 @@
 # Discord Control
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 **English** · [Tiếng Việt](README.vi.md) · [Live website](https://bot.thinnguyen.com) · [Command catalog](frontend/src/services/catalog.json)
 
 Discord Control is a self-hosted Rust bot with a React dashboard. Manage a music queue, review permission changes, schedule announcements and run giveaways across Discord servers from one place.
@@ -84,3 +86,9 @@ To run PostgreSQL integration tests, use a disposable database named `discord_ru
 - Lavalink must enable the youtube-source `TV` client and set `logging.request.enabled: false` to prevent refresh tokens from appearing in logs. Tokens are encrypted in PostgreSQL; protect `SESSION_SECRET` and database backups.
 - Compose runs yt-cipher internally to decipher YouTube audio URLs. The configuration pins a youtube-source snapshot containing the TV client fix and a tested yt-cipher image; monitor upstream updates as YouTube changes.
 - Scheduled messages use PostgreSQL and do not require Upstash. Sending a Discord message and recording its database status cannot be one atomic transaction: a process crash after Discord receives a message but before the database commits may cause a duplicate. Row locking prevents two workers from sending concurrently under normal conditions.
+
+## License and trademarks
+
+Copyright © 2026 Nguyen Dinh Thin. Original project materials are available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), based on [the-shop/mitnc](https://github.com/the-shop/mitnc). This is a **source-available** license, not standard MIT. Section 2 excludes Anthropic, PBC and the other parties defined there. Third-party materials retain their respective licenses.
+
+Discord Control is an independent project. It is not affiliated with, sponsored by, endorsed by or officially supported by Discord Inc., Google LLC or any other brand owner mentioned here. All trademarks belong to their respective owners. See [trademarks and third-party notices](NOTICE.md).

@@ -22,6 +22,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /app
 RUN mkdir runtime && chown 1000:1000 runtime
 COPY --from=rust /build/target/release/discord-control /app/discord-control
+COPY LICENSE NOTICE.md ./
+COPY frontend/shared/cli-ui/LICENSE ./frontend/shared/cli-ui/LICENSE
 USER 1000:1000
 EXPOSE 3000
 CMD ["/app/discord-control"]

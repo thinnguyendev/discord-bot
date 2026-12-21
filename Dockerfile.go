@@ -23,6 +23,8 @@ FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata && addgroup -S app && adduser -S -G app -u 1000 app
 WORKDIR /app
 COPY --from=build /out/discord-control /app/discord-control
+COPY LICENSE NOTICE.md ./
+COPY frontend/shared/cli-ui/LICENSE ./frontend/shared/cli-ui/LICENSE
 RUN mkdir runtime && chown app:app runtime
 USER app
 EXPOSE 3000
