@@ -200,6 +200,17 @@ fn audit_detail(route: &str, v: &V) -> V {
         return V::Null;
     }
     let mut out = json!({});
+    if let Some(routes) = v["logRoutes"].as_object() {
+        for (k, val) in routes {
+            if events::GROUPS.contains(&k.as_str())
+                && val
+                    .as_str()
+                    .is_some_and(|s| id(s) || s == "off" || s.is_empty())
+            {
+                out["logRoutes"][k] = val.clone();
+            }
+        }
+    }
     for k in [
         "action",
         "value",
@@ -303,6 +314,17 @@ fn optional_number(v: &V, key: &str, min: i32, max: i32) -> Result<Option<i32>> 
 }
 async fn save_guild(a: &App, g: &str, v: &V) -> Result<V> {
     let enabled = v["botEnabled"].as_bool().context("enabled")?;
+    if let Some(routes) = v.get("logRoutes") {
+        let mut validated = std::collections::HashSet::new();
+        for (key, val) in routes.as_object().context("routes")? {
+            ensure!(events::GROUPS.contains(&key.as_str()));
+            let cid = val.as_str().context("route")?;
+            if !matches!(cid, "" | "off") && validated.insert(cid) {
+                ensure!(id(cid));
+                a.validate_channel(g, cid, false).await?;
+            }
+        }
+    }
     let channels = [
         "logChannelId",
         "musicChannelId",
@@ -333,6 +355,7 @@ async fn save_guild(a: &App, g: &str, v: &V) -> Result<V> {
     let result=sqlx::query(r#"UPDATE "GuildConfig" SET "botEnabled"=$1,"musicVolume"=$2,
     "emptyLeaveSeconds"=COALESCE($3,"emptyLeaveSeconds"),"maxQueueLength"=COALESCE($4,"maxQueueLength"),"playlistLimit"=COALESCE($5,"playlistLimit"),
     "logChannelId"=NULLIF(COALESCE($6::jsonb->>'logChannelId',"logChannelId"),''),
+    "logRoutes"=COALESCE($6->'logRoutes',"logRoutes"),
     "musicChannelId"=NULLIF(COALESCE($6->>'musicChannelId',"musicChannelId"),''),
     "voiceLobbyId"=NULLIF(COALESCE($6->>'voiceLobbyId',"voiceLobbyId"),''),
     "welcomeChannelId"=NULLIF(COALESCE($6->>'welcomeChannelId',"welcomeChannelId"),''),
@@ -367,23 +390,56 @@ async fn page(a: &App, route: &str, q: &Params) -> Result<V> {
             json!({"items":filtered.iter().skip(skip as usize).take(30).collect::<Vec<_>>(),"total":filtered.len(),"page":page}),
         );
     }
+    let guild_logs = route == "logs" && get("source") != "audit";
     let query = if route == "history" {
         r#"SELECT h.*,g."guildName",h."startedAt" AS stamp FROM "TrackHistory" h LEFT JOIN "GuildConfig" g USING ("guildId") WHERE ($1='' OR h."guildId"=$1) AND $2::text IS NOT NULL AND concat_ws(' ',title,author,"requestedByName") ILIKE $3"#
     } else if get("source") == "audit" {
         r#"SELECT id,username,method,path,action,action AS message,status,detail::text AS detail,ip,"createdAt","createdAt" AS stamp FROM "AdminAuditLog" WHERE $1::text IS NOT NULL AND $2::text IS NOT NULL AND concat_ws(' ',action,username,path) ILIKE $3"#
     } else {
-        r#"SELECT l.*,"createdAt" AT TIME ZONE 'UTC' AS stamp FROM "LogRecord" l WHERE ($1='' OR "guildId"=$1) AND ($2='' OR action=$2) AND concat_ws(' ',action,message,"guildName","userId","targetId","channelId",metadata::text) ILIKE $3"#
+        r#"SELECT l.*,"createdAt" AT TIME ZONE 'UTC' AS stamp FROM "LogRecord" l
+        WHERE ($1='' OR "guildId"=$1) AND ($2='' OR action=$2)
+        AND ($3='%%' OR concat_ws(' ',action,message,"guildName","userId","targetId","channelId",metadata::text) ILIKE $3)
+        AND ($5='' OR "userId"=$5) AND ($6='' OR "targetId"=$6)
+        AND ($7='' OR "channelId"=$7 OR metadata->>'from'=$7)
+        AND ($8::timestamp IS NULL OR "createdAt">=$8)
+        AND ($9::timestamp IS NULL OR "createdAt"<$9)"#
     };
     let sql = format!(
         r#"WITH filtered AS NOT MATERIALIZED ({query}) SELECT json_build_object('total',(SELECT count(*) FROM filtered),'items',COALESCE((SELECT json_agg((to_jsonb(t)-'stamp')||jsonb_build_object('createdAt',stamp)) FROM (SELECT * FROM filtered ORDER BY stamp DESC,id DESC LIMIT 30 OFFSET $4) t),'[]'))"#
     );
-    let mut out: V = sqlx::query_scalar(&sql)
+    let mut stmt = sqlx::query_scalar(&sql)
         .bind(get("guildId"))
         .bind(get("action"))
         .bind(format!("%{search}%"))
-        .bind(skip)
-        .fetch_one(&a.db)
-        .await?;
+        .bind(skip);
+    if guild_logs {
+        for k in ["userId", "targetId", "channelId"] {
+            ensure!(
+                get(k).is_empty() || id(get(k)),
+                Public("ID Discord không hợp lệ.")
+            );
+            stmt = stmt.bind(get(k));
+        }
+        let boundary = |key: &str, days: i64| -> Result<Option<chrono::NaiveDateTime>> {
+            if get(key).is_empty() {
+                return Ok(None);
+            }
+            let date = chrono::NaiveDate::parse_from_str(get(key), "%Y-%m-%d")?;
+            Ok(Some(
+                date.and_hms_opt(0, 0, 0)
+                    .context("date")?
+                    .checked_add_signed(chrono::Duration::hours(days * 24 - 7))
+                    .context("range")?,
+            ))
+        };
+        let (start, end) = (boundary("from", 0)?, boundary("to", 1)?);
+        ensure!(
+            start.zip(end).is_none_or(|(s, e)| s < e),
+            Public("Ngày kết thúc phải từ ngày bắt đầu trở đi.")
+        );
+        stmt = stmt.bind(start).bind(end);
+    }
+    let mut out: V = stmt.fetch_one(&a.db).await?;
     out["page"] = json!(page);
     if route == "logs" && !matches!(get("source"), "system" | "audit") {
         out["actions"] = json!(

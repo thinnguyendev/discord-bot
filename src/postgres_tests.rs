@@ -49,6 +49,39 @@ async fn migration_and_workflows() -> Result<()> {
     let results = api::dispatch(&a, "GET", "logs", &s, &filters, &V::Null).await?;
     assert_eq!(results["total"], 1);
     assert_eq!(results["items"][0]["userId"], u);
+    let path = format!("guilds/{g}");
+    let mut update = json!({"botEnabled":true,"musicVolume":50,"mirrorDetailedLogs":true,"logRoutes":{"voice":"off"}});
+    api::dispatch(&a, "PUT", &path, &s, &params, &update).await?;
+    assert_eq!(a.guild(&g).await?["logRoutes"]["voice"], "off");
+    update["logRoutes"]["unknown"] = json!("off");
+    assert!(
+        api::dispatch(&a, "PUT", &path, &s, &params, &update)
+            .await
+            .is_err()
+    );
+    let mut exact = HashMap::from([
+        ("guildId".into(), g.clone()),
+        ("userId".into(), u.into()),
+        ("channelId".into(), c.into()),
+        ("targetId".into(), c.into()),
+    ]);
+    sqlx::query(r#"UPDATE "LogRecord" SET "createdAt"='2026-12-20 17:00:00' WHERE "guildId"=$1"#)
+        .bind(&g)
+        .execute(&a.db)
+        .await?;
+    for (day, n) in [("2026-12-20", 0), ("2026-12-21", 1)] {
+        exact.insert("from".into(), day.into());
+        exact.insert("to".into(), day.into());
+        assert_eq!(
+            api::dispatch(&a, "GET", "logs", &s, &exact, &V::Null).await?["total"],
+            n
+        );
+    }
+    exact.insert("userId".into(), c.into());
+    assert_eq!(
+        api::dispatch(&a, "GET", "logs", &s, &exact, &V::Null).await?["total"],
+        0
+    );
     let mut msg = json!({"id":"400000000000000000","guild_id":g,"channel_id":c,"author":{"id":u},"content":"not stored"});
     for _ in 0..2 {
         events::dispatch(&a, "MESSAGE_CREATE", &msg).await?;

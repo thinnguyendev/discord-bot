@@ -8,6 +8,7 @@ export interface Guild {
   welcomeText?: string;
   logReactions?: boolean;
   mirrorDetailedLogs?: boolean;
+  logRoutes?: Record<string, string>;
   counterEnabled?: boolean;
   musicVolume: number;
   logCount: number;

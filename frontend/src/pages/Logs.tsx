@@ -19,6 +19,15 @@ import {
 import { useResource } from '../services/useResource';
 import type { Log, Logs as LogData } from '../services/api';
 import { useUI } from '../stores/ui';
+const extraFields = {
+  userId: 'ID người thực hiện',
+  targetId: 'ID đối tượng',
+  channelId: 'ID kênh',
+  from: 'Từ ngày (GMT+7)',
+  to: 'Đến ngày (GMT+7)',
+};
+const emptyExtra = { userId: '', targetId: '', channelId: '', from: '', to: '' };
+const emptyFilter = { q: '', guildId: '', action: '', level: '', ...emptyExtra };
 const actions = [
   'CHANNEL_CREATE',
   'CHANNEL_UPDATE',
@@ -37,7 +46,8 @@ export function Logs() {
     [guild, setGuild] = useState(''),
     [action, setAction] = useState(''),
     [level, setLevel] = useState(''),
-    [filter, setFilter] = useState({ q: '', guildId: '', action: '', level: '' });
+    [extra, setExtra] = useState(emptyExtra),
+    [filter, setFilter] = useState(emptyFilter);
   const params = new URLSearchParams({ source, page: String(page), ...filter });
   const resource = useResource<LogData>(
       '/logs?' + params,
@@ -47,7 +57,7 @@ export function Logs() {
   function submit(e: FormEvent) {
     e.preventDefault();
     setPage(1);
-    setFilter({ q: query, guildId: guild, action, level });
+    setFilter({ q: query, guildId: guild, action, level, ...extra });
   }
   const system = source === 'system';
   const audit = source === 'audit';
@@ -73,7 +83,8 @@ export function Logs() {
           setGuild('');
           setLevel('');
           setPage(1);
-          setFilter({ q: query, guildId: '', action: '', level: '' });
+          setExtra(emptyExtra);
+          setFilter({ ...emptyFilter, q: query });
         }}
         items={[
           { value: 'guild', label: 'Hoạt động Discord' },
@@ -81,61 +92,105 @@ export function Logs() {
           { value: 'audit', label: 'Quản trị' },
         ]}
       />
-      <form onSubmit={submit} className="toolbar">
-        <div className="search-field">
-          <Input
-            name="q"
-            aria-label="Tìm nhật ký"
-            placeholder={
-              audit
-                ? 'Tìm theo hành động hoặc quản trị viên…'
-                : 'Tìm nội dung, ID người dùng, kênh, đối tượng…'
-            }
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            rightElement={<Icon name="search" size={15} />}
-          />
-        </div>
-        {audit ? null : system ? (
-          <div className="filter-select">
-            <Select
-              value={level}
-              onChange={setLevel}
-              ariaLabel="Mức độ"
-              options={[
-                { value: '', label: 'Tất cả mức độ' },
-                ...['info', 'warn', 'error'].map((v) => ({ value: v, label: v })),
-              ]}
+      <form onSubmit={submit}>
+        <div className="toolbar">
+          <div className="search-field">
+            <Input
+              name="q"
+              aria-label="Tìm nhật ký"
+              placeholder={
+                audit
+                  ? 'Tìm theo hành động hoặc quản trị viên…'
+                  : 'Tìm nội dung, ID người dùng, kênh, đối tượng…'
+              }
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              rightElement={<Icon name="search" size={15} />}
             />
           </div>
-        ) : (
-          <>
-            <div className="filter-id">
-              <Input
-                name="guildId"
-                aria-label="Guild ID"
-                placeholder="Guild ID"
-                value={guild}
-                onChange={(e) => setGuild(e.target.value)}
-              />
-            </div>
+          {audit ? null : system ? (
             <div className="filter-select">
               <Select
-                value={action}
-                onChange={setAction}
-                ariaLabel="Loại sự kiện"
+                value={level}
+                onChange={setLevel}
+                ariaLabel="Mức độ"
                 options={[
-                  { value: '', label: 'Tất cả sự kiện' },
-                  ...(data?.actions ?? actions).map((v) => ({ value: v, label: v })),
+                  { value: '', label: 'Tất cả mức độ' },
+                  ...['info', 'warn', 'error'].map((v) => ({ value: v, label: v })),
                 ]}
               />
             </div>
-          </>
+          ) : (
+            <>
+              <div className="filter-id">
+                <Input
+                  name="guildId"
+                  aria-label="Guild ID"
+                  placeholder="Guild ID"
+                  value={guild}
+                  onChange={(e) => setGuild(e.target.value)}
+                />
+              </div>
+              <div className="filter-select">
+                <Select
+                  value={action}
+                  onChange={setAction}
+                  ariaLabel="Loại sự kiện"
+                  options={[
+                    { value: '', label: 'Tất cả sự kiện' },
+                    ...(data?.actions ?? actions).map((v) => ({ value: v, label: v })),
+                  ]}
+                />
+              </div>
+            </>
+          )}
+          <Button variant="secondary" type="submit">
+            <Icon name="search" size={15} />
+            Lọc
+          </Button>
+        </div>
+        {source === 'guild' && (
+          <details className="log-options">
+            <summary>
+              Lọc nâng cao
+              {Object.keys(extraFields).some((key) => filter[key as keyof typeof extra]) &&
+                ' · Đang áp dụng'}
+            </summary>
+            <div className="log-fields">
+              {(Object.keys(extraFields) as (keyof typeof extra)[]).map((key) => (
+                <Input
+                  key={key}
+                  label={extraFields[key]}
+                  name={key}
+                  {...(key === 'from' || key === 'to'
+                    ? { type: 'date' as const, min: key === 'to' ? extra.from : undefined }
+                    : { inputMode: 'numeric' as const, pattern: '[0-9]{10,20}' })}
+                  value={extra[key]}
+                  onChange={(e) => setExtra({ ...extra, [key]: e.target.value })}
+                />
+              ))}
+            </div>
+            <div className="row">
+              <Button type="submit" variant="secondary">
+                Áp dụng
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  setExtra(emptyExtra);
+                  setAction('');
+                  setGuild('');
+                  setQuery('');
+                  setPage(1);
+                  setFilter(emptyFilter);
+                }}
+              >
+                Xóa bộ lọc
+              </Button>
+            </div>
+          </details>
         )}
-        <Button variant="secondary" type="submit">
-          <Icon name="search" size={15} />
-          Lọc
-        </Button>
       </form>
       {resource.error && <ErrorNotice message={resource.error} retry={resource.reload} />}
       <Panel>

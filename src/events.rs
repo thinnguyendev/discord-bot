@@ -220,12 +220,45 @@ fn voice(old: &V, d: &V) -> Option<Log> {
         meta: json!({"from":from,"to":to,"changes":changes}),
     })
 }
+pub const GROUPS: [&str; 6] = [
+    "moderation",
+    "members",
+    "messages",
+    "voice",
+    "channels",
+    "server",
+];
+fn group(action: &str) -> &'static str {
+    match action.split('_').next().unwrap_or_default() {
+        "MOD" | "AUTOMOD" | "AUTO" => "moderation",
+        "MEMBER"
+            if matches!(
+                action,
+                "MEMBER_BAN" | "MEMBER_UNBAN" | "MEMBER_KICK" | "MEMBER_PRUNE"
+            ) =>
+        {
+            "moderation"
+        }
+        "MEMBER" | "BOT" | "ROLE" => "members",
+        "MESSAGE" => "messages",
+        "VOICE" | "STAGE" => "voice",
+        "CHANNEL" | "THREAD" => "channels",
+        _ => "server",
+    }
+}
+fn destination<'a>(cfg: &'a V, action: &str) -> &'a str {
+    if cfg["mirrorDetailedLogs"] == true {
+        match text(&cfg["logRoutes"][group(action)]) {
+            "off" => return "",
+            "" => {}
+            channel => return channel,
+        }
+    }
+    text(&cfg["logChannelId"])
+}
 pub async fn store(a: &App, cfg: &V, mut e: Log) -> Result<()> {
     let g = text(&cfg["guildId"]);
-    let dest = text(&cfg["logChannelId"]);
-    if e.action.starts_with("MESSAGE_") && !dest.is_empty() && dest == e.channel {
-        return Ok(());
-    }
+    let dest = destination(cfg, &e.action);
     let audit = text(&e.meta["auditId"]);
     let key = if audit.is_empty() {
         uid()
@@ -269,7 +302,11 @@ pub async fn store(a: &App, cfg: &V, mut e: Log) -> Result<()> {
             | "CHANNEL_UPDATE"
             | "CHANNEL_DELETE"
     );
-    if inserted.rows_affected() == 0 || dest.is_empty() || (!legacy && !detailed) {
+    if inserted.rows_affected() == 0
+        || dest.is_empty()
+        || (!legacy && !detailed)
+        || (e.action.starts_with("MESSAGE_") && dest == e.channel)
+    {
         return Ok(());
     }
     let mut desc = e.message;
@@ -608,6 +645,17 @@ pub async fn dispatch(a: &App, kind: &str, d: &V) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn route_overrides_only_with_detailed_mirroring() {
+        let mut cfg =
+            json!({"logChannelId":"main","logRoutes":{"voice":"off","moderation":"staff"}});
+        assert_eq!(destination(&cfg, "VOICE_JOIN"), "main");
+        cfg["mirrorDetailedLogs"] = json!(true);
+        assert_eq!(destination(&cfg, "VOICE_JOIN"), "");
+        assert_eq!(destination(&cfg, "MOD_WARN"), "staff");
+        assert_eq!(destination(&cfg, "MEMBER_BAN"), "staff");
+        assert_eq!(destination(&cfg, "ROLE_UPDATE"), "main");
+    }
     #[test]
     fn audit_is_attributed_and_redacted() {
         let e = audit(

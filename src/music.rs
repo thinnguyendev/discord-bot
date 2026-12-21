@@ -73,12 +73,29 @@ impl Player {
     fn playback(&self) -> V {
         let mut data = json!({"volume":self.volume,"paused":self.paused,"track":{"encoded":self.current["encoded"]}});
         if !self.current.is_null() {
-            data["track"]["userData"] = json!({"id":self.current["id"]});
+            data["track"]["userData"] = json!({"qid":self.current["id"]});
             if self.current["info"]["isStream"] != true {
                 data["position"] = json!(self.position);
             }
         }
         data
+    }
+    fn matches_track(&self, track: &V) -> bool {
+        if self.current.is_null() {
+            return false;
+        }
+        // YouTube can re-encode a track. Queue IDs distinguish duplicate requests.
+        if let Some(qid) = track["userData"]["qid"]
+            .as_str()
+            .or_else(|| track["userData"]["id"].as_str())
+        {
+            return self.current["id"] == qid;
+        }
+        let identifier = text(&track["info"]["identifier"]);
+        (!identifier.is_empty()
+            && self.current["info"]["identifier"] == identifier
+            && self.current["info"]["sourceName"] == track["info"]["sourceName"])
+            || (track["encoded"].is_string() && track["encoded"] == self.current["encoded"])
     }
     fn advance(&mut self, natural: bool) {
         if natural && !self.current.is_null() && self.repeat == "queue" {
@@ -367,12 +384,7 @@ async fn event(a: &App, d: &V) -> Result<()> {
         p.pending = Some(Instant::now());
         return Ok(());
     }
-    if p.current.is_null()
-        || d["track"]["encoded"] != p.current["encoded"]
-        || d["track"]["userData"]["id"]
-            .as_str()
-            .is_some_and(|s| s != p.current["id"])
-    {
+    if !p.matches_track(&d["track"]) {
         return Ok(());
     }
     match text(&d["type"]) {
@@ -1017,7 +1029,13 @@ pub async fn test_playback(db: PgPool, g: &str, u: &str, c: &str) -> Result<()> 
     cmd["data"] = json!({"name":"pause"});
     discord::interaction(&app, &cmd).await?;
     assert_eq!(app.music.status(true).await["players"][0]["paused"], true);
-    event(&app,&json!({"guildId":g,"type":"TrackEndEvent","reason":"finished","track":{"encoded":"first"}})).await?;
+    let qid = &view["players"][0]["currentTrack"]["id"];
+    event(&app,&json!({"guildId":g,"type":"TrackEndEvent","reason":"finished","track":{"encoded":"first","userData":{"qid":"stale"}}})).await?;
+    assert_eq!(
+        app.music.status(true).await["players"][0]["currentTrack"]["id"],
+        *qid
+    );
+    event(&app,&json!({"guildId":g,"type":"TrackEndEvent","reason":"finished","track":{"encoded":"reencoded","userData":{"qid":qid}}})).await?;
     let restored = server(app.db.clone(), "web".into(), uid())?;
     recover(&restored).await?;
     let saved = restored.music.status(true).await;

@@ -500,6 +500,33 @@ th {
   color: var(--primary);
   text-decoration: underline;
 }
+.log-options {
+  margin-block: 10px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--md-surface-low);
+  summary {
+    cursor: pointer;
+    color: var(--primary);
+    font-weight: 600;
+    font-size: 14px;
+  }
+  .log-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 178px), 1fr));
+    gap: 12px;
+    margin-block: 14px;
+    > * {
+      min-width: 0;
+      margin: 0;
+    }
+    input {
+      max-width: 100%;
+      min-width: 0;
+    }
+  }
+}
 .guild-diff {
   display: grid;
   gap: 10px;

@@ -21,6 +21,14 @@ import {
 import { type Guild, type Channel, save, changed, errorMessage } from '../services/api';
 import { useResource } from '../services/useResource';
 import { useUI } from '../stores/ui';
+const logGroups = {
+  moderation: 'Xử lý vi phạm và AutoMod',
+  members: 'Thành viên và vai trò',
+  messages: 'Tin nhắn và cảm xúc',
+  voice: 'Thoại và sân khấu',
+  channels: 'Kênh và luồng',
+  server: 'Máy chủ và sự kiện khác',
+};
 export function Guilds() {
   const [params, setParams] = useSearchParams(),
     [q, search] = useState(''),
@@ -193,6 +201,7 @@ function GuildForm({
       guild.welcomeText || 'Chào mừng {user} đến với {server}!',
     ),
     [mirror, setMirror] = useState(!!guild.mirrorDetailedLogs),
+    [routes, setRoutes] = useState(guild.logRoutes ?? {}),
     [reactions, setReactions] = useState(!!guild.logReactions),
     [counter, setCounter] = useState(!!guild.counterEnabled),
     [volume, setVolume] = useState(guild.musicVolume),
@@ -210,6 +219,7 @@ function GuildForm({
     lobby,
     welcomeText,
     mirror,
+    routes,
     reactions,
     counter,
     enabled,
@@ -239,6 +249,7 @@ function GuildForm({
           voiceLobbyId: lobby,
           welcomeText,
           mirrorDetailedLogs: mirror,
+          ...(guild.logRoutes !== undefined && { logRoutes: routes }),
           logReactions: reactions,
           counterEnabled: counter,
         }),
@@ -275,7 +286,7 @@ function GuildForm({
           ariaLabelledBy="guild-log-label"
           disabled={channels.loading || !!channels.error}
           options={[
-            { value: '', label: 'Không gửi log vào Discord' },
+            { value: '', label: 'Không đặt kênh mặc định' },
             ...(channels.data || [])
               .filter((c) => [0, 5].includes(c.type))
               .map((c) => ({ value: c.id, label: '#' + c.name })),
@@ -296,6 +307,35 @@ function GuildForm({
               quyền.
             </p>
           </div>
+          {mirror && guild.logRoutes !== undefined && (
+            <details className="log-options">
+              <summary>Kênh nhận theo nhóm sự kiện</summary>
+              <p className="small muted">
+                Mỗi sự kiện chỉ gửi đến một kênh. Chọn “Chỉ lưu trên web” để không gửi nhóm đó lên
+                Discord.
+              </p>
+              <div className="log-fields">
+                {Object.entries(logGroups).map(([key, label]) => (
+                  <div className="form-group" key={key}>
+                    <label id={`route-${key}`}>{label}</label>
+                    <Select
+                      ariaLabelledBy={`route-${key}`}
+                      disabled={channels.loading || !!channels.error}
+                      value={routes[key] || ''}
+                      onChange={(value) => setRoutes((prev) => ({ ...prev, [key]: value }))}
+                      options={[
+                        { value: '', label: channel ? 'Kênh mặc định' : 'Mặc định: chỉ trên web' },
+                        { value: 'off', label: 'Chỉ lưu trên web' },
+                        ...(channels.data || [])
+                          .filter((c) => [0, 5].includes(c.type))
+                          .map((c) => ({ value: c.id, label: '#' + c.name })),
+                      ]}
+                    />
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
           <div className="form-group toggle-field">
             <ToggleSwitch
               checked={reactions}
